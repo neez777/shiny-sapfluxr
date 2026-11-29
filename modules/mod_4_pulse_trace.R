@@ -337,6 +337,11 @@ pulseTraceServer <- function(id, heat_pulse_data, selected_pulse_id, vh_results 
 
     # Display selected pulse info
     output$pulse_info <- renderText({
+      # Logger-summary exports carry calculated velocities, not temperature traces
+      if (is.null(heat_pulse_data())) {
+        return("No raw temperature traces are loaded.\n\nLogger-summary exports contain the velocities the logger calculated, not the temperature traces, so there is no pulse trace to show.")
+      }
+
       pulse_id <- selected_pulse_id()
 
       if (is.null(pulse_id) || is.na(pulse_id)) {
@@ -364,6 +369,17 @@ pulseTraceServer <- function(id, heat_pulse_data, selected_pulse_id, vh_results 
     output$pulse_trace_plot <- plotly::renderPlotly({
       style_config <- plot_settings()
       pulse_id <- selected_pulse_id()
+
+      if (is.null(heat_pulse_data())) {
+        return(
+          plot_ly() %>%
+            layout(
+              title = list(text = "Raw temperature traces are not available for logger-summary data"),
+              xaxis = list(title = "Time relative to heat pulse injection (seconds)"),
+              yaxis = list(title = "ΔT (°C)")
+            )
+        )
+      }
 
       if (is.null(pulse_id) || is.na(pulse_id)) {
         # Empty plot with message

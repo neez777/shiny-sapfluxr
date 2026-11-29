@@ -840,7 +840,7 @@ correctionsServer <- function(id, vh_results, heat_pulse_data, probe_config, woo
 
       tryCatch({
         cp_str <- paste(input$changepoint_date, input$changepoint_time)
-        cp_dt <- as.POSIXct(cp_str, format = "%Y-%m-%d %H:%M")
+        cp_dt <- as.POSIXct(cp_str, format = "%Y-%m-%d %H:%M", tz = data_tz(vh_results()))
 
         if (is.na(cp_dt)) {
           showNotification("Invalid date/time format", type = "error")
@@ -1099,7 +1099,8 @@ correctionsServer <- function(id, vh_results, heat_pulse_data, probe_config, woo
         observeEvent(input[[btn_id]], {
           # Convert Date to POSIXct at midnight
           cp_date <- cpts[i]
-          cp_posix <- as.POSIXct(paste(cp_date, "00:00:00"), format = "%Y-%m-%d %H:%M:%S")
+          cp_posix <- as.POSIXct(paste(cp_date, "00:00:00"), format = "%Y-%m-%d %H:%M:%S",
+                                 tz = data_tz(vh_results()))
 
           # Add to changepoints list
           rv$changepoints <- c(rv$changepoints, list(cp_posix))
@@ -1129,7 +1130,7 @@ correctionsServer <- function(id, vh_results, heat_pulse_data, probe_config, woo
 
       # Convert Date to POSIXct at midnight
       cpts_posix <- lapply(cpts, function(d) {
-        as.POSIXct(paste(d, "00:00:00"), format = "%Y-%m-%d %H:%M:%S")
+        as.POSIXct(paste(d, "00:00:00"), format = "%Y-%m-%d %H:%M:%S", tz = data_tz(vh_results()))
       })
 
       # Add to existing changepoints
@@ -1268,7 +1269,7 @@ correctionsServer <- function(id, vh_results, heat_pulse_data, probe_config, woo
         observeEvent(input[[btn_id]], {
           # Convert Date to POSIXct at midnight
           cp_date <- cpts[i]
-          cp_posix <- as.POSIXct(paste(cp_date, "00:00:00"), format = "%Y-%m-%d %H:%M:%S")
+          cp_posix <- as.POSIXct(paste(cp_date, "00:00:00"), format = "%Y-%m-%d %H:%M:%S", tz = data_tz(vh_results()))
 
           # Add to changepoints list
           rv$changepoints <- c(rv$changepoints, list(cp_posix))
@@ -1298,7 +1299,7 @@ correctionsServer <- function(id, vh_results, heat_pulse_data, probe_config, woo
 
       # Convert Date to POSIXct at midnight
       cpts_posix <- lapply(cpts, function(d) {
-        as.POSIXct(paste(d, "00:00:00"), format = "%Y-%m-%d %H:%M:%S")
+        as.POSIXct(paste(d, "00:00:00"), format = "%Y-%m-%d %H:%M:%S", tz = data_tz(vh_results()))
       })
 
       # Add to existing changepoints
@@ -1383,9 +1384,18 @@ correctionsServer <- function(id, vh_results, heat_pulse_data, probe_config, woo
 
         # Resolve site timezone — used by both dynamic dawn computation and
         # predawn hour alignment inside find_dual_stable_periods().
+        # Aligned data carry the analysis zone (local standard time), which is the zone
+        # sunrise must be expressed in so its hours match the data's hours. Without a
+        # site location the data keep their original label and the wood zone is used.
         wp <- wood_properties()
-        tz <- if (!is.null(wp$site_location$timezone) && nzchar(wp$site_location$timezone))
-                wp$site_location$timezone else NULL
+        data_zone <- data_tz(vh_data)
+        tz <- if (!identical(data_zone, "UTC")) {
+          data_zone
+        } else if (!is.null(wp$site_location$timezone) && nzchar(wp$site_location$timezone)) {
+          wp$site_location$timezone
+        } else {
+          NULL
+        }
 
         # Resolve dynamic dawn times using panel lat/lon (auto-populated from wood_properties)
         dawn_times <- NULL
@@ -1434,9 +1444,10 @@ correctionsServer <- function(id, vh_results, heat_pulse_data, probe_config, woo
           }
         }
 
-        # Detect dual-stable periods. We deliberately pass timezone = NULL
-        # because data is already in local time (even if tagged as UTC during import).
-        # Passing 'tz' here would cause with_tz to shift the clock hours incorrectly.
+        # Detect dual-stable periods. We deliberately pass timezone = NULL: the data's
+        # clock hours are already the hours the predawn window is expressed in (aligned
+        # data carry the analysis zone; unaligned data are local time tagged UTC), and
+        # passing 'tz' would make with_tz shift them.
         # Report the arguments before the call. A NULL here (an input the UI
         # never created) shows up as "NULL" and is the first thing to check.
         describe <- function(x) if (is.null(x)) "NULL" else paste(x, collapse = ", ")
@@ -1899,9 +1910,9 @@ correctionsServer <- function(id, vh_results, heat_pulse_data, probe_config, woo
               # Create extended changepoint data for plotting (including edges)
               gradient_data <- data.frame(
                 datetime = c(
-                  as.POSIXct(paste(date_range[1], "00:00:00")),
+                  as.POSIXct(paste(date_range[1], "00:00:00"), tz = data_tz(vh_results())),
                   changepoints_df$timestamp,
-                  as.POSIXct(paste(date_range[2], "23:59:59"))
+                  as.POSIXct(paste(date_range[2], "23:59:59"), tz = data_tz(vh_results()))
                 ),
                 vh_value = c(
                   changepoints_df$vh_value[1],  # Extend first value to start

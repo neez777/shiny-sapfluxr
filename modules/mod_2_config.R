@@ -96,6 +96,7 @@ configUI <- function(id) {
             "Configuration Mode:",
             choices = c(
               "Use Default (Generic Softwood)" = "builtin",
+              "From Tree Details" = "tree",
               "Upload YAML File" = "upload",
               "Manual Entry" = "manual",
               "Use Sample (Eucalyptus marginata)" = "sample"
@@ -111,6 +112,11 @@ configUI <- function(id) {
               icon("info-circle"),
               " Using default generic softwood properties."
             )
+          ),
+
+          conditionalPanel(
+            condition = sprintf("input['%s'] == 'tree'", ns("wood_mode")),
+            uiOutput(ns("tree_mode_note"))
           ),
 
           conditionalPanel(
@@ -170,7 +176,9 @@ configUI <- function(id) {
 }
 
 # Server ----
-configServer <- function(id, heat_pulse_data = NULL, code_tracker = TRUE) {
+configServer <- function(id, heat_pulse_data = NULL, code_tracker = TRUE,
+                         tree_yaml = reactive(NULL), yaml_name = reactive(NULL),
+                         site_location = reactive(NULL)) {
   moduleServer(id, function(input, output, session) {
 
     # Reactive values
@@ -203,7 +211,24 @@ configServer <- function(id, heat_pulse_data = NULL, code_tracker = TRUE) {
     }
 
     # Call the wood properties tool server
-    wood_tool_return <- toolWoodServer("wood_tool", heat_pulse_data = heat_pulse_data)
+    wood_tool_return <- toolWoodServer("wood_tool", heat_pulse_data = heat_pulse_data,
+                                       site_location = site_location)
+
+    # A tree YAML loaded on the Tree Details page becomes the default wood source
+    observeEvent(tree_yaml(), {
+      if (!is.null(tree_yaml())) updateRadioButtons(session, "wood_mode", selected = "tree")
+    }, ignoreNULL = TRUE)
+
+    output$tree_mode_note <- renderUI({
+      if (is.null(tree_yaml())) {
+        div(class = "alert alert-warning", icon("exclamation-triangle"),
+            " No tree file has been loaded. Upload one on the Tree Details page,",
+            " or choose another mode.")
+      } else {
+        div(class = "alert alert-success", icon("check-circle"),
+            sprintf(" Using %s from the Tree Details page.", yaml_name()$name))
+      }
+    })
 
     # Sync the tool's config with our wood_properties reactive
     observe({
@@ -250,6 +275,21 @@ configServer <- function(id, heat_pulse_data = NULL, code_tracker = TRUE) {
             }
           }
         }
+      } else if (input$wood_mode == "tree") {
+        # The YAML loaded on the Tree Details page
+        cfg <- tree_yaml()
+        if (!is.null(cfg)) {
+          wood_properties(cfg)
+          if (!isTRUE(code_tracker)) {
+            code_tracker$add_step(
+              step_name = "Configure Wood Properties",
+              code = sprintf(
+                "# Load the tree and wood properties chosen on the Tree Details page\nwood_properties <- sapfluxr::load_wood_properties(%s)",
+                yaml_name()$code),
+              description = sprintf("Loaded wood properties from %s", yaml_name()$name)
+            )
+          }
+        }
       } else if (input$wood_mode == "builtin") {
         # Load default builtin config
         builtin_config <- sapfluxr::load_wood_properties("generic_sw")
@@ -294,6 +334,23 @@ configServer <- function(id, heat_pulse_data = NULL, code_tracker = TRUE) {
       }
     })
 
+
+    # Whatever wood properties are in force take the site location set on the Tree
+    # Details page, so predawn and dawn calculations use it. (A new reactiveVal value is
+    # needed for dependants to notice a change to the same R6 object.)
+    observe({
+      loc <- site_location()
+      wp <- wood_properties()
+      req(loc, wp)
+      cur <- wp$site_location
+      if (!identical(cur$latitude, loc$latitude) || !identical(cur$longitude, loc$longitude) ||
+          !identical(cur$timezone, loc$timezone)) {
+        wp$site_location <- list(latitude = loc$latitude, longitude = loc$longitude,
+                                 timezone = loc$timezone)
+        wood_properties(NULL)
+        wood_properties(wp)
+      }
+    })
 
     # Get available YAML files from sapfluxr
     available_probe_yamls <- reactive({

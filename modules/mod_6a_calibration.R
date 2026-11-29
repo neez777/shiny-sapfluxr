@@ -325,6 +325,18 @@ calibrationServer <- function(id, vh_corrected, wood_properties, probe_config = 
     # RESTORED: Detailed Threshold Settings UI
     # =========================================================================
     output$threshold_controls <- renderUI({
+      # HRM alone has nothing to calibrate against (e.g. logger-summary data)
+      present <- tryCatch(unique(vh_corrected()$method), error = function(e) NULL)
+      if (length(present) > 0 && length(setdiff(present, "HRM")) == 0) {
+        return(div(
+          class = "alert alert-info",
+          icon("info-circle"),
+          strong(" Not applicable: only HRM is present."),
+          " Calibration compares a secondary method (MHR or Tmax) against HRM, so there ",
+          "is nothing to calibrate. Continue to Flux Density."
+        ))
+      }
+
       req(rv$r2_optimization_results)
       outer_results <- rv$r2_optimization_results[["outer"]]
       if (is.null(outer_results) || length(outer_results) == 0) {
@@ -658,7 +670,14 @@ calibrationServer <- function(id, vh_corrected, wood_properties, probe_config = 
 
     # Apply Calibration
     observeEvent(input$apply_calibration, {
-      req(vh_corrected(), rv$r2_optimization_results)
+      req(vh_corrected())
+      if (length(setdiff(unique(vh_corrected()$method), "HRM")) == 0) {
+        showNotification(
+          "Only HRM is present, so there is nothing to calibrate. Continue to Flux Density.",
+          type = "message", duration = 8)
+        return()
+      }
+      req(rv$r2_optimization_results)
       all_calibrations <- list()
       
       # Show progress

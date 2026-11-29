@@ -131,6 +131,24 @@ radialIntegrationUI <- function(id) {
               " extends past the deepest sensor or no inner sensor is fitted)."
             ),
 
+            radioButtons(
+              ns("sensors_used"),
+              "Sensors to integrate",
+              choices = c(
+                "Both sensors (outer + inner)" = "both",
+                "Outer sensor only" = "outer"
+              ),
+              selected = "both"
+            ),
+            helpText(
+              icon("info-circle"),
+              " Choose outer only when the inner sensor has failed or has no valid",
+              " data. Otherwise missing inner values are counted as zero flow and",
+              " tree water use is under-estimated."
+            ),
+
+            uiOutput(ns("sensor_check")),
+
             hr(),
 
             actionButton(
@@ -283,6 +301,7 @@ radialIntegrationUI <- function(id) {
 radialIntegrationServer <- function(id,
                                     flux_data = reactive(NULL),
                                     wood_properties = reactive(NULL),
+                                    probe_config = reactive(NULL),
                                     code_tracker = NULL,
                                     plot_settings = reactive(list())) {
   moduleServer(id, function(input, output, session) {
@@ -331,6 +350,94 @@ radialIntegrationServer <- function(id,
       }
     })
 
+    # ---- Sensor check ---------------------------------------------------------
+    # Where each sensor sits relative to the sapwood, and how much of its record
+    # is usable. A faulty inner sensor, or one beyond the sapwood, should not be
+    # integrated: its missing values would count as zero flow.
+    sensor_info <- reactive({
+      fd <- flux_data()
+      req(fd, input$dbh_cm, input$sapwood_thickness_cm,
+          input$bark_thickness_dbh_cm, input$bark_thickness_probe_cm)
+
+      areas <- tryCatch(
+        sapfluxr::calc_sapwood_areas(
+          dbh = input$dbh_cm, bark_thickness_dbh = input$bark_thickness_dbh_cm,
+          bark_thickness_probe = input$bark_thickness_probe_cm,
+          sapwood_thickness = input$sapwood_thickness_cm,
+          probe_config = probe_config()),
+        error = function(e) NULL)
+      if (is.null(areas) || !"sensor_position" %in% names(fd)) return(NULL)
+
+      lm <- areas$probe_landmarks
+      sapwood <- areas$tree_dimensions$actual_sapwood_cm
+      depth <- c(outer = lm$outer_sensor_depth_cm, inner = lm$inner_sensor_depth_cm)
+      rows <- lapply(c("outer", "inner"), function(p) {
+        d <- fd[fd$sensor_position == p, , drop = FALSE]
+        n <- nrow(d)
+        has_flag <- "quality_flag" %in% names(d)
+        valid <- if (n > 0) is.finite(d$Jv_cm3_cm2_hr) else logical(0)
+        ok <- if (has_flag) valid & d$quality_flag %in% "OK" else valid
+        position <- if (depth[[p]] > sapwood + 1e-6) "beyond the sapwood (heartwood)"
+                    else if (abs(depth[[p]] - sapwood) < 0.05) "on the sapwood boundary"
+                    else "inside the sapwood"
+        data.frame(sensor = p, depth = depth[[p]], position = position, readings = n,
+                   has_values = if (n) 100 * mean(valid) else NA_real_,
+                   usable = if (n) 100 * mean(ok) else NA_real_,
+                   has_flag = has_flag, stringsAsFactors = FALSE)
+      })
+      tab <- do.call(rbind, rows)
+
+      inner <- tab[tab$sensor == "inner", ]
+      reason <- NULL
+      if (inner$readings == 0) {
+        reason <- "there are no inner sensor readings"
+      } else if (grepl("beyond", inner$position)) {
+        reason <- "the inner sensor sits beyond the sapwood, in heartwood"
+      } else if (!is.na(inner$usable) && inner$usable < 50) {
+        reason <- sprintf("only %.0f%% of the inner sensor readings are usable", inner$usable)
+      }
+      list(table = tab, sapwood = sapwood, reason = reason, recommend = if (is.null(reason)) "both" else "outer")
+    })
+
+    # Pre-select the recommended sensors whenever the recommendation changes
+    observeEvent(sensor_info()$recommend, {
+      updateRadioButtons(session, "sensors_used", selected = sensor_info()$recommend)
+    })
+
+    output$sensor_check <- renderUI({
+      info <- sensor_info()
+      req(info)
+      tab <- info$table
+      rows <- lapply(seq_len(nrow(tab)), function(i) {
+        r <- tab[i, ]
+        bad <- (!is.na(r$usable) && r$usable < 50) || grepl("beyond", r$position)
+        tags$tr(
+          style = if (bad) "color: #a94442;" else NULL,
+          tags$td(strong(r$sensor)),
+          tags$td(sprintf("%.2f cm", r$depth)),
+          tags$td(r$position),
+          tags$td(if (is.na(r$usable)) "no data" else sprintf("%.0f%%", r$usable))
+        )
+      })
+      tagList(
+        tags$table(
+          class = "table table-condensed", style = "margin-bottom: 6px;",
+          tags$tr(tags$th("Sensor"), tags$th("Depth"), tags$th("Position"), tags$th("Usable")),
+          rows
+        ),
+        p(class = "help-text", style = "margin-top: 0;",
+          sprintf("Sapwood is %.2f cm deep. Depths are from the cambium. Usable means a",
+                  info$sapwood),
+          if (any(tab$has_flag)) " valid reading with quality flag OK." else " valid reading."),
+        if (!is.null(info$reason)) {
+          div(class = "alert alert-warning", style = "padding: 6px 10px;",
+              icon("exclamation-triangle"),
+              sprintf(" Outer sensor only is recommended: %s.", info$reason),
+              " It has been selected for you; change it above if you disagree.")
+        }
+      )
+    })
+
     # Calculate tree water use (Q)
     observeEvent(input$calculate_tree_water_use, {
       req(flux_data())
@@ -353,7 +460,13 @@ radialIntegrationServer <- function(id,
             sapwood_thickness_col = "sapwood_thickness",
             bark_thickness_dbh_col = "bark_thickness_dbh",
             bark_thickness_probe_col = "bark_thickness_probe",
-            method = input$integration_method
+            method = input$integration_method,
+            sensor_positions = if (identical(input$sensors_used, "outer")) {
+              "outer"
+            } else {
+              c("outer", "inner")
+            },
+            probe_config = probe_config()
           )
 
           # Calculate sapwood area for reporting
@@ -388,7 +501,7 @@ radialIntegrationServer <- function(id,
                   '  flux_data              = flux_data,\n',
                   '  bark_thickness_dbh_col = "bark_thickness_dbh",\n',
                   '  bark_thickness_probe_col = "bark_thickness_probe",\n',
-                  '  method                 = "%s"\n',
+                  '  method                 = "%s"%s%s\n',
                   ')\n',
                   '# Sapwood area: %.2f cm²'
                 ),
@@ -397,6 +510,16 @@ radialIntegrationServer <- function(id,
                 input$bark_thickness_dbh_cm,
                 input$bark_thickness_probe_cm,
                 input$integration_method,
+                if (identical(input$sensors_used, "outer")) {
+                  ',\n  sensor_positions       = "outer"'
+                } else {
+                  ""
+                },
+                if (!is.null(probe_config())) {
+                  ',\n  probe_config           = probe_config'
+                } else {
+                  ""
+                },
                 sapwood_area
               ),
               description = sprintf("Integrated flux across sapwood area (DBH: %.1f cm, Sapwood: %.1f cm, Area: %.1f cm²)",

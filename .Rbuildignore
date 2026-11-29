@@ -2,3 +2,5 @@
 ^\.Rproj\.user$
 ^app\.R$
 ^www$
+^\.positai$
+^\.claude$

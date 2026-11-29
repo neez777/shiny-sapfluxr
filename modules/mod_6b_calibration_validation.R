@@ -276,7 +276,7 @@ calibrationValidationServer <- function(id,
             style <- get_plot_style(method = m, sensor = sensor, is_corrected = FALSE, config = style_config)
             plotly::plotlyProxy("validation_plot", session) %>%
               plotly::plotlyProxyInvoke("addTraces", list(
-                x = m_raw$datetime, y = m_raw$Vh_cm_hr,
+                x = plotly_time(m_raw$datetime), y = m_raw$Vh_cm_hr,
                 type = "scatter", mode = "lines",
                 name = paste0(m, " (Raw)"), line = style,
                 hovertemplate = paste0("<b>", m, " (Raw)</b><br>Time: %{x}<br>Vel: %{y:.2f}<extra></extra>")
@@ -293,7 +293,7 @@ calibrationValidationServer <- function(id,
             y_col <- if ("Vs_cm_hr" %in% names(m_cal)) "Vs_cm_hr" else "Vh_cm_hr"
             plotly::plotlyProxy("validation_plot", session) %>%
               plotly::plotlyProxyInvoke("addTraces", list(
-                x = m_cal$datetime, y = m_cal[[y_col]],
+                x = plotly_time(m_cal$datetime), y = m_cal[[y_col]],
                 type = "scatter", mode = "lines",
                 name = paste0(m, " (Calibrated)"), line = style,
                 hovertemplate = paste0("<b>", m, " (Cal)</b><br>Time: %{x}<br>Vel: %{y:.2f}<extra></extra>")

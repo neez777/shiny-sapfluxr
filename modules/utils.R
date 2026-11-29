@@ -3,6 +3,21 @@
 #' Helper functions used across modules
 #'
 
+#' Time zone of a data frame's datetime column
+#'
+#' Timestamps the app builds from clicks or date inputs (changepoints, reinstall
+#' dates) must be in the zone the data are in, otherwise comparisons are hours
+#' out. Data carry the analysis zone once they have been aligned.
+#'
+#' @param x Data frame with a `datetime` column
+#' @param default Zone returned when `x` has none
+#' @return Time zone name
+#' @keywords internal
+data_tz <- function(x, default = "UTC") {
+  tz <- if (is.data.frame(x) && "datetime" %in% names(x)) lubridate::tz(x$datetime) else ""
+  if (is.null(tz) || length(tz) != 1L || is.na(tz) || !nzchar(tz)) default else tz
+}
+
 #' Get formatted date range text from measurements
 #'
 #' @param measurements Tibble with datetime column
@@ -954,4 +969,29 @@ plot_probe_radial <- function(validation) {
   }
 
   return(p)
+}
+
+#' Wrap a longitude into -180 to 180 degrees
+#'
+#' The map can be panned around the world more than once, so a click can return
+#' a longitude such as 190 (which is 170 degrees west of Greenwich on the other
+#' side of the date line). This brings it back into the valid range.
+#' @param lng Numeric longitude(s) in degrees
+#' @return Numeric longitude(s) from -180 to 180
+wrap_longitude <- function(lng) {
+  ((lng + 180) %% 360) - 180
+}
+
+#' Format datetimes for a plotly proxy message
+#'
+#' A plot built with plot_ly() sends datetimes as wall-clock strings in the
+#' data's own time zone, but plotlyProxyInvoke() goes through Shiny's JSON,
+#' which sends the UTC instant instead. For data in any zone other than UTC the
+#' two disagree, so a trace added through the proxy sits at the wrong hour (8 h
+#' early for Perth). Sending the wall-clock string from the proxy as well keeps
+#' every trace on the same clock.
+#' @param x POSIXct vector (other types are returned unchanged)
+#' @return Character vector "YYYY-MM-DD HH:MM:SS" in the data's own zone
+plotly_time <- function(x) {
+  if (inherits(x, "POSIXt")) format(x, "%Y-%m-%d %H:%M:%S") else x
 }

@@ -3,7 +3,8 @@
 #' Shiny module for uploading heat pulse data files
 #'
 #' @param id Module ID
-#' @return Reactive containing heat_pulse_data object
+#' @return List of reactives: `heat_pulse_data` (raw traces) and `summary_vh`
+#'   (a single logger-summary deployment). At most one is non-NULL.
 #'
 
 # UI ----
@@ -22,7 +23,7 @@ dataUploadUI <- function(id) {
         placeholder = "No file selected"
       ),
       p(class = "help-text",
-        "Supported formats: ICT JSON, CSV, Legacy text files (.txt, .csv, .json, .dat)"),
+        "Supported formats: ICT JSON, CSV, Legacy text files (.txt, .csv, .json, .dat), and ICT SFM1 logger-summary CSV exports"),
       tags$div(
         class = "demo-only",
         style = "margin-top: 10px;",
@@ -32,9 +33,19 @@ dataUploadUI <- function(id) {
           label = "Load Example Data",
           icon = icon("flask"),
           class = "btn-info btn-sm"
+        ),
+        actionButton(
+          ns("load_example_summary"),
+          label = "Load Example Logger-Summary Data",
+          icon = icon("flask"),
+          class = "btn-info btn-sm"
         )
       )
     ),
+
+    # Logger-summary exports: deployment chooser and status
+    uiOutput(ns("summary_picker")),
+    uiOutput(ns("summary_status")),
 
     # Upload status
     uiOutput(ns("upload_status")),
@@ -47,9 +58,17 @@ dataUploadUI <- function(id) {
 # Server ----
 dataUploadServer <- function(id, code_tracker = TRUE) {
   moduleServer(id, function(input, output, session) {
+    ns <- session$ns
 
     # Reactive to store uploaded data
     heat_pulse_data <- reactiveVal(NULL)
+
+    # Logger-summary exports (processed pulses, no raw traces) are held apart from
+    # heat_pulse_data: the full parsed file (every deployment) and the one
+    # deployment the user chose, which is what the rest of the app consumes.
+    summary_all <- reactiveVal(NULL)
+    summary_vh <- reactiveVal(NULL)
+    summary_source <- reactiveVal(NULL)
 
     # Shared import routine used by both the file upload and the example loader.
     # code_path_expr is the R expression (as text) inserted into the generated
@@ -58,6 +77,11 @@ dataUploadServer <- function(id, code_tracker = TRUE) {
 
       # Clear previous data immediately
       heat_pulse_data(NULL)
+      summary_all(NULL)
+      summary_vh(NULL)
+      if (!isTRUE(code_tracker)) {
+        code_tracker$remove_steps_named(c("Apply Clock Drift Correction", "Align Heat Pulse Clock"))
+      }
 
       tryCatch({
         # Debug: print file info
@@ -160,13 +184,247 @@ dataUploadServer <- function(id, code_tracker = TRUE) {
       })
     }
 
+    # ---- Logger-summary exports ---------------------------------------------
+    # Read a processed export (one row per pulse, velocity already calculated by
+    # the logger). It is split into deployments; the user chooses which to load.
+    import_summary <- function(path, display_name, code_path_expr) {
+
+      heat_pulse_data(NULL)
+      summary_all(NULL)
+      summary_vh(NULL)
+      if (!isTRUE(code_tracker)) {
+        code_tracker$remove_steps_named(c("Apply Clock Drift Correction", "Align Heat Pulse Clock"))
+      }
+
+      tryCatch({
+        shinyWidgets::sendSweetAlert(
+          session = session,
+          title = "Loading File...",
+          text = "Reading the logger-summary export.",
+          type = "info",
+          showConfirmButton = FALSE
+        )
+
+        # Keep the importer warnings (non-default asymmetry, conflicting
+        # duplicates, ...) so they can be shown beside the deployment list.
+        warns <- character(0)
+        x <- withCallingHandlers(
+          sapfluxr::read_vh_summary(path, verbose = FALSE),
+          warning = function(w) {
+            warns <<- c(warns, conditionMessage(w))
+            invokeRestart("muffleWarning")
+          }
+        )
+
+        shinyWidgets::closeSweetAlert(session = session)
+        summary_all(x)
+        summary_source(list(
+          display_name = display_name,
+          code_path_expr = code_path_expr,
+          warnings = warns
+        ))
+
+        shinyWidgets::sendSweetAlert(
+          session = session,
+          title = "File Read",
+          text = sprintf("Found %d deployment(s). Choose one to analyse.",
+                         length(unique(x$deployment_id))),
+          type = "success",
+          timer = 3000
+        )
+      }, error = function(e) {
+        shinyWidgets::sendSweetAlert(
+          session = session,
+          title = "File Read Error",
+          text = e$message,
+          type = "error"
+        )
+        summary_all(NULL)
+      })
+    }
+
+    # Deployment chooser
+    output$summary_picker <- renderUI({
+      x <- summary_all()
+      req(x)
+      src <- summary_source()
+
+      tagList(
+        hr(),
+        h4(icon("check-circle"), "Logger-Summary File Read",
+           style = "color: #4CAF50;"),
+        p("This export holds processed pulses: the logger has already calculated ",
+          "the heat ratio and velocity, so there are no raw traces to recalculate ",
+          "or view. A file often holds several separate campaigns, possibly on ",
+          "different trees. Choose one to analyse, then repeat for the others."),
+        if (length(src$warnings) > 0) {
+          div(
+            class = "warning-message",
+            h5(icon("exclamation-triangle"), "Warnings:"),
+            tags$ul(lapply(src$warnings, tags$li))
+          )
+        },
+        DT::dataTableOutput(ns("summary_table")),
+        div(
+          style = "margin-top: 10px;",
+
+          actionButton(
+            ns("load_deployment"),
+            "Load selected deployment",
+            icon = icon("download"),
+            class = "btn-success"
+          )
+        )
+      )
+    })
+
+    output$summary_table <- DT::renderDataTable({
+      x <- summary_all()
+      req(x)
+      s <- sapfluxr::summarise_deployments(x)
+      d <- s[, c("deployment_id", "serial_number", "start", "end", "n_pulses",
+                 "n_days", "pct_valid_outer", "pct_valid_inner", "status")]
+      d$start <- format(d$start, "%Y-%m-%d %H:%M")
+      d$end <- format(d$end, "%Y-%m-%d %H:%M")
+      names(d) <- c("Deployment", "Logger", "Start", "End", "Pulses", "Days",
+                    "Outer valid %", "Inner valid %", "Status")
+      DT::datatable(
+        d,
+        rownames = FALSE,
+        selection = list(mode = "single", selected = 1),
+        options = list(dom = "t", pageLength = 100, scrollX = TRUE)
+      )
+    })
+
+    # Status of the loaded deployment
+    output$summary_status <- renderUI({
+      dep <- summary_vh()
+      req(dep)
+      s <- sapfluxr::summarise_deployments(dep)
+
+      single_note <- if (identical(s$status, "check")) {
+        " Neither sensor has enough valid pulses. This deployment is probably unusable."
+      } else if (!identical(s$status, "ok")) {
+        sprintf(" Only the %s sensor has enough valid pulses. Use single-sensor integration on the radial integration tab.",
+                sub(" only", "", s$status))
+      }
+
+      tagList(
+        hr(),
+        h4(icon("check-circle"), "Deployment Loaded", style = "color: #4CAF50;"),
+        tags$table(
+          style = "width: 100%; margin-top: 10px;",
+          tags$tr(tags$td(strong("Deployment:")), tags$td(s$deployment_id)),
+          tags$tr(tags$td(strong("Logger:")),
+                  tags$td(paste0(s$instrument_name, " (", s$serial_number, ")"))),
+          tags$tr(tags$td(strong("Pulses:")),
+                  tags$td(format(s$n_pulses, big.mark = ","))),
+          tags$tr(tags$td(strong("Date Range:")),
+                  tags$td(paste(format(s$start, "%Y-%m-%d"), "to",
+                                format(s$end, "%Y-%m-%d")))),
+          tags$tr(tags$td(strong("Valid velocities:")),
+                  tags$td(sprintf("outer %.0f%%, inner %.0f%%",
+                                  s$pct_valid_outer, s$pct_valid_inner))),
+          tags$tr(tags$td(strong("Sensors usable:")), tags$td(s$status)),
+          tags$tr(tags$td(strong("Logger k:")),
+                  tags$td(sprintf("%.4f cm^2/s (replace it on the calculation tab if you have a better value)",
+                                  s$logger_k)))
+        ),
+        if (!is.null(single_note)) {
+          div(class = "warning-message", style = "margin-top: 10px;",
+              icon("exclamation-triangle"), single_note)
+        }
+      )
+    })
+
     # Observe file upload
     observeEvent(input$file, {
       req(input$file)
-      import_and_store(
-        path = input$file$datapath,
-        display_name = input$file$name,
-        code_path_expr = sprintf('"%s"', input$file$name)
+      code_path <- sprintf('"%s"', input$file$name)
+      if (!is.na(sapfluxr::detect_vh_summary_format(input$file$datapath))) {
+        import_summary(input$file$datapath, input$file$name, code_path)
+      } else {
+        import_and_store(
+          path = input$file$datapath,
+          display_name = input$file$name,
+          code_path_expr = code_path
+        )
+      }
+    })
+
+    # Load the chosen deployment: this is what the rest of the app consumes
+    observeEvent(input$load_deployment, {
+      x <- summary_all()
+      req(x)
+      row <- input$summary_table_rows_selected
+      if (length(row) != 1L) {
+        showNotification("Select one deployment first.", type = "warning")
+        return()
+      }
+
+      s <- sapfluxr::summarise_deployments(x)
+      id <- s$deployment_id[row]
+      tryCatch({
+        dep <- sapfluxr::select_deployment(x, id)
+        summary_vh(dep)
+
+        src <- summary_source()
+        if (!isTRUE(code_tracker)) {
+          code_tracker$add_step(
+            step_name = "Load Heat Pulse Data",
+            code = sprintf(
+              paste0(
+                "# Load logger-summary export (processed pulses, no raw traces)\n",
+                "vh_results <- sapfluxr::read_vh_summary(\n  file_path = %s\n)\n\n",
+                "# Analyse one deployment at a time\n",
+                "vh_results <- sapfluxr::select_deployment(\n",
+                "  vh_results,\n  deployment_id = \"%s\"\n)"
+              ),
+              src$code_path_expr, id
+            ),
+            description = sprintf("Imported %s, deployment %s (%d pulses)",
+                                  src$display_name, id,
+                                  length(unique(dep$pulse_id)))
+          )
+        }
+
+        shinyWidgets::sendSweetAlert(
+          session = session,
+          title = "Deployment Loaded",
+          text = sprintf("%s: %d pulses", id, length(unique(dep$pulse_id))),
+          type = "success",
+          timer = 3000
+        )
+      }, error = function(e) {
+        shinyWidgets::sendSweetAlert(
+          session = session,
+          title = "Could Not Load Deployment",
+          text = e$message,
+          type = "error"
+        )
+      })
+    })
+
+    # Bundled synthetic example (demo mode)
+    observeEvent(input$load_example_summary, {
+      example_path <- system.file(
+        "extdata", "Sample_SFM1_Summary.csv", package = "sapfluxr"
+      )
+      if (!nzchar(example_path)) {
+        shinyWidgets::sendSweetAlert(
+          session = session,
+          title = "Example Not Found",
+          text = paste("The bundled logger-summary example could not be located.",
+                       "Is a current version of sapfluxr installed?"),
+          type = "error"
+        )
+        return()
+      }
+      import_summary(
+        path = example_path,
+        display_name = "Sample_SFM1_Summary.csv",
+        code_path_expr =
+          "system.file(\"extdata\", \"Sample_SFM1_Summary.csv\", package = \"sapfluxr\")"
       )
     })
 
@@ -353,7 +611,7 @@ dataUploadServer <- function(id, code_tracker = TRUE) {
       )
     })
 
-    # Return reactive containing data
-    return(heat_pulse_data)
+    # Return the raw-trace data and the logger-summary deployment (one is NULL)
+    return(list(heat_pulse_data = heat_pulse_data, summary_vh = summary_vh))
   })
 }

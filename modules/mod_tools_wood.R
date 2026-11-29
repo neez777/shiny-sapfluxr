@@ -178,15 +178,13 @@ toolWoodUI <- function(id) {
           tabPanel(
             "Tree Location",
             br(),
-            p(class = "help-text", "Site coordinates for predawn window calculation."),
-            fluidRow(
-              column(6, numericInput(ns("site_latitude"), "Latitude (°N):", value = NULL, min = -90, max = 90, step = 0.0001)),
-              column(6, numericInput(ns("site_longitude"), "Longitude (°E):", value = NULL, min = -180, max = 180, step = 0.0001))
-            ),
-            selectizeInput(ns("site_timezone"), "Timezone:", choices = c("(not set)" = "", OlsonNames()), selected = "", options = list(placeholder = "Search timezones…")),
-            leaflet::leafletOutput(ns("site_map"), height = "320px"),
-            actionButton(ns("apply_site_location"), "Save Location", icon = icon("map-marker"), class = "btn-primary", style = "width: 100%; margin-top: 10px;"),
-            uiOutput(ns("site_location_status"))
+            div(
+              class = "alert alert-info",
+              icon("info-circle"),
+              " The site location is set on the ", strong("Tree Details"),
+              " page (Data Input). It also defines the time zone used for every data source."
+            )
+
           ),
 
           # 5. Wood Constant Tab
@@ -269,7 +267,7 @@ toolWoodUI <- function(id) {
 }
 
 # Server ----
-toolWoodServer <- function(id, heat_pulse_data = NULL) {
+toolWoodServer <- function(id, heat_pulse_data = NULL, site_location = reactive(NULL)) {
   moduleServer(id, function(input, output, session) {
 
     # Reactive to store current configuration
@@ -1051,9 +1049,11 @@ toolWoodServer <- function(id, heat_pulse_data = NULL) {
           }
 
           # Add site_location if coordinates are entered
-          lat_dl <- input$site_latitude
-          lon_dl <- input$site_longitude
-          tz_dl  <- input$site_timezone
+          # The site location is set on the Tree Details page
+          loc_dl <- site_location()
+          lat_dl <- loc_dl$latitude
+          lon_dl <- loc_dl$longitude
+          tz_dl  <- loc_dl$timezone
           if (!is.null(lat_dl) && !is.na(lat_dl) &&
               !is.null(lon_dl) && !is.na(lon_dl)) {
             yaml_data$site_location <- list(
@@ -1106,8 +1106,8 @@ toolWoodServer <- function(id, heat_pulse_data = NULL) {
     # Map click → update numeric inputs
     observeEvent(input$site_map_click, {
       click <- input$site_map_click
-      updateNumericInput(session, "site_latitude",  value = round(click$lat, 4L))
-      updateNumericInput(session, "site_longitude", value = round(click$lng, 4L))
+      updateNumericInput(session, "site_latitude",  value = round(max(-90, min(90, click$lat)), 4L))
+      updateNumericInput(session, "site_longitude", value = round(wrap_longitude(click$lng), 4L))
     })
 
     # Auto-detect IANA timezone whenever coordinates change

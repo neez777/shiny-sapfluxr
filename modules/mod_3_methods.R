@@ -6,6 +6,11 @@
 #' @param heat_pulse_data Reactive containing corrected heat_pulse_data
 #' @param probe_config Reactive containing probe configuration
 #' @param wood_properties Reactive containing wood properties
+#' @param code_tracker Code tracker for the reproducibility script
+#' @param summary_vh Reactive containing one logger-summary deployment (a
+#'   `vh_results` object whose velocities the logger already calculated), or
+#'   NULL for raw-trace data. When present, the method choice and the Calculate
+#'   button are replaced by a single "use the logger HRM velocities" step.
 #' @return Reactive containing vh_results
 #'
 
@@ -18,6 +23,8 @@ methodsUI <- function(id) {
       # Method Selection
       column(
         width = 5,
+        conditionalPanel(
+        condition = "!output.summary_mode", ns = ns,
         box(
           width = NULL,
           title = "Select Calculation Methods",
@@ -69,7 +76,7 @@ methodsUI <- function(id) {
           # REMOVED: conditionalPanel with sdma_secondary
           # REMOVED: uiOutput sdma_warning
 #        )
-      ),
+      )),
 
       # Quality Check Configuration
  #     column(
@@ -181,19 +188,50 @@ methodsUI <- function(id) {
           status = "success",
           solidHeader = TRUE,
 
-          uiOutput(ns("calculation_status")),
+          # Raw-trace data: choose methods above, then calculate
+          conditionalPanel(
+            condition = "!output.summary_mode", ns = ns,
 
-          hr(),
+            uiOutput(ns("calculation_status")),
 
-          actionButton(
-            ns("calculate"),
-            "Calculate Heat Pulse Velocity",
-            icon = icon("play-circle"),
-            class = "btn-success btn-lg",
-            style = "width: 100%;"
+            hr(),
+
+            actionButton(
+              ns("calculate"),
+              "Calculate Heat Pulse Velocity",
+              icon = icon("play-circle"),
+              class = "btn-success btn-lg",
+              style = "width: 100%;"
+            ),
+
+            hr()
           ),
 
-          hr(),
+          # Logger-summary data: velocities already calculated by the logger
+          conditionalPanel(
+            condition = "output.summary_mode", ns = ns,
+
+            uiOutput(ns("summary_info")),
+
+            numericInput(
+              ns("summary_k"),
+              "Thermal diffusivity k (cm^2/s)",
+              value = 0.0025,
+              min = 0.0005,
+              max = 0.01,
+              step = 0.0001
+            ),
+
+            actionButton(
+              ns("use_logger_hrm"),
+              "Use Logger HRM Velocities",
+              icon = icon("play-circle"),
+              class = "btn-success btn-lg",
+              style = "width: 100%;"
+            ),
+
+            hr()
+          ),
 
           uiOutput(ns("results_summary"))
         )
@@ -220,7 +258,8 @@ methodsUI <- function(id) {
 }
 
 # Server ----
-methodsServer <- function(id, heat_pulse_data, probe_config, wood_properties, code_tracker = TRUE) {
+methodsServer <- function(id, heat_pulse_data, probe_config, wood_properties,
+                          code_tracker = TRUE, summary_vh = reactive(NULL)) {
   moduleServer(id, function(input, output, session) {
 
     # Reactive to store results
@@ -232,6 +271,129 @@ methodsServer <- function(id, heat_pulse_data, probe_config, wood_properties, co
     # REMOVED: observeEvent(input$apply_sdma, ...) - auto-select sDMA methods
     # REMOVED: output$sdma_warning - HRM requirement warning
     # See: R/04j_sdma_methods.R for preserved implementation
+
+    # ---- Logger-summary deployment (velocities already calculated) ---------
+    output$summary_mode <- reactive(!is.null(summary_vh()))
+    outputOptions(output, "summary_mode", suspendWhenHidden = FALSE)
+
+    # Best guess at k: the configured wood properties, else what the logger used
+    best_k <- reactive({
+      dep <- summary_vh()
+      req(dep)
+      k <- NULL
+      wp <- tryCatch(wood_properties(), error = function(e) NULL)
+      if (!is.null(wp)) {
+        dp <- wp$derived_properties
+        k <- dp$thermal_diffusivity_actual_cm2_s
+        if (is.null(k) || is.na(k)) k <- dp$thermal_diffusivity
+      }
+      if (is.null(k) || !is.numeric(k) || is.na(k) || k <= 0) {
+        k <- attr(dep, "diffusivity")
+      }
+      k
+    })
+
+    observe({
+      updateNumericInput(session, "summary_k", value = signif(best_k(), 4))
+    })
+
+    output$summary_info <- renderUI({
+      dep <- summary_vh()
+      req(dep)
+      s <- sapfluxr::summarise_deployments(dep)
+      div(
+        p(strong("Logger-summary deployment: "), s$deployment_id),
+        tags$ul(
+          tags$li("The logger has already calculated an HRM velocity for each pulse, so there is no method to choose and nothing to calculate."),
+          tags$li(sprintf("The logger used k = %.4f cm^2/s (a factory setting on most loggers).",
+                          attr(dep, "diffusivity"))),
+          tags$li("Velocities are recalculated from the logger's temperature ratio using the k below, then quality control is applied.")
+        )
+      )
+    })
+
+    # Quality-control settings as a named list (used for the call and the script)
+    qc_args <- function() {
+      list(
+        check_illogical = input$qc_check_illogical,
+        hard_max_vh = input$qc_hard_max_vh,
+        flag_negative = input$qc_flag_negative,
+        detect_outliers = input$qc_detect_outliers,
+        rolling_window = input$qc_rolling_window,
+        rolling_threshold = input$qc_rolling_threshold,
+        detect_rate_of_change = input$qc_detect_rate_of_change,
+        max_change_cm_hr = input$qc_max_change_cm_hr
+      )
+    }
+
+    observeEvent(input$use_logger_hrm, {
+      dep <- summary_vh()
+      req(dep)
+      k <- input$summary_k
+      if (is.null(k) || is.na(k) || k <= 0) {
+        showNotification("Enter a positive thermal diffusivity.", type = "warning")
+        return()
+      }
+
+      vh_results(NULL)
+
+      tryCatch({
+        results <- suppressMessages(sapfluxr::recalc_vh_with_k(dep, k_new = k))
+
+        qc <- qc_args()
+        results <- tryCatch(
+          do.call(sapfluxr::flag_vh_quality,
+                  c(list(results), qc, list(verbose = FALSE, return_full_report = FALSE))),
+          error = function(e) {
+            message("Quality control failed: ", e$message)
+            showNotification(
+              paste0("Quality control could not be applied: ", e$message,
+                     " Results are unflagged."),
+              type = "error", duration = 10
+            )
+            results
+          }
+        )
+
+        vh_results(results)
+
+        if (!isTRUE(code_tracker)) {
+          qc_text <- paste(
+            sprintf("  %s = %s", names(qc), vapply(qc, as.character, character(1))),
+            collapse = ",\n"
+          )
+          code_tracker$add_step(
+            step_name = "Calculate Heat Pulse Velocity",
+            code = sprintf(
+              paste0(
+                "# Logger-summary data: recalculate velocities from the logger HRM ratio\n",
+                "vh_results <- sapfluxr::recalc_vh_with_k(vh_results, k_new = %s)\n\n",
+                "# Apply quality control\n",
+                "vh_results <- sapfluxr::flag_vh_quality(\n  vh_results,\n%s\n)"
+              ),
+              format(k), qc_text
+            ),
+            description = sprintf("Recalculated %d logger HRM velocities with k = %s",
+                                  nrow(results), format(k))
+          )
+        }
+
+        shinyWidgets::sendSweetAlert(
+          session = session,
+          title = "Success!",
+          text = paste(format(nrow(results), big.mark = ","),
+                       "logger velocities prepared"),
+          type = "success",
+          timer = 3000
+        )
+      }, error = function(e) {
+        notify_error(
+          session = session,
+          title = "Calculation Error",
+          text = e$message
+        )
+      })
+    })
 
     # Calculation status display
     output$calculation_status <- renderUI({

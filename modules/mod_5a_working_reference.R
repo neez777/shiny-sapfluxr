@@ -2401,7 +2401,7 @@ correctionsServer <- function(id, vh_results, heat_pulse_data, probe_config, woo
           plotly::plotlyProxyInvoke(
             "addTraces",
             list(
-              x = raw_data$datetime,
+              x = plotly_time(raw_data$datetime),
               y = raw_data[[raw_col]],
               type = "scatter",
               mode = "lines",

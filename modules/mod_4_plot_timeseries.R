@@ -1058,7 +1058,7 @@ plotTimeseriesServer <- function(id, vh_results, daily_vpd = reactive(NULL), wea
 
               plotly::plotlyProxy("timeseries_plot", session) %>%
                 plotly::plotlyProxyInvoke("addTraces", list(
-                  x = flag_data$datetime, y = y_val,
+                  x = plotly_time(flag_data$datetime), y = y_val,
                   type = "scatter", mode = "markers", name = flag,
                   marker = list(symbol = shape, size = 8, color = col, line = list(width = 1, color = "white")),
                   hovertemplate = paste0("<b>", flag, "</b><br>Time: %{x}<br>Vel: %{y:.2f}<extra></extra>")
@@ -1091,7 +1091,7 @@ plotTimeseriesServer <- function(id, vh_results, daily_vpd = reactive(NULL), wea
             
             plotly::plotlyProxy("timeseries_plot", session) %>%
               plotly::plotlyProxyInvoke("addTraces", list(
-                x = m_interp$datetime, y = m_interp[[vh_col]],
+                x = plotly_time(m_interp$datetime), y = m_interp[[vh_col]],
                 type = "scatter", mode = "markers", name = paste(m, "(Interp)"),
                 marker = list(symbol = "circle-open", size = 8, color = style$color, line = list(width = 2, color = style$color)),
                 hovertemplate = paste0("<b>Interpolated</b><br>Method: ", m, "<br>Time: %{x}<br>Vel: %{y:.2f}<extra></extra>")
@@ -1131,7 +1131,7 @@ plotTimeseriesServer <- function(id, vh_results, daily_vpd = reactive(NULL), wea
 
           plotly::plotlyProxy("timeseries_plot", session) %>%
             plotly::plotlyProxyInvoke("addTraces", list(
-              x = vpd_f$datetime, y = vpd_f$vpd_kpa,
+              x = plotly_time(vpd_f$datetime), y = vpd_f$vpd_kpa,
               type = "scatter", mode = "lines", name = "VPD (kPa)",
               line = get_plot_style(is_vpd = TRUE, config = style_config),
               yaxis = "y2", hovertemplate = "<b>VPD</b><br>Time: %{x}<br>VPD: %{y:.2f} kPa<extra></extra>"

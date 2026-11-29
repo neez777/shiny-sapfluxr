@@ -44,9 +44,13 @@ woundCorrectionUI <- function(id) {
 
           helpText(
             icon("info-circle"),
-            " Initial installation date is automatically set to the first date of your data.",
+            " The wound grows from the day the probe was installed to the final measurement.",
+            " Enter the real installation date, which is often well before the days you are",
+            " analysing. If it is left blank, the start of the loaded record is used.",
             " Initial wound diameter is calculated from drill bit size and wound tissue addition."
           ),
+
+          dateInput(ns("install_date"), "Probe Installation Date", value = NULL),
 
           htmlOutput(ns("initial_install_info")),
 
@@ -308,6 +312,7 @@ woundCorrectionServer <- function(id,
                                    vh_data = reactive(NULL),
                                    wood_properties = reactive(NULL),
                                    probe_config = reactive(NULL),
+                                   record_start = reactive(NULL),
                                    code_tracker = NULL,
                                    plot_settings = reactive(NULL)) {
   moduleServer(id, function(input, output, session) {
@@ -374,9 +379,6 @@ woundCorrectionServer <- function(id,
       req(vh_data())
       req(wood_properties())
 
-      # Get first date from data
-      rv$initial_date <- min(vh_data()$datetime, na.rm = TRUE)
-
       # Calculate initial wound diameter from wood properties
       wood <- wood_properties()
       if (inherits(wood, "WoodProperties")) {
@@ -396,12 +398,53 @@ woundCorrectionServer <- function(id,
       }
     })
 
+    # Installation date from the wood properties file, when it has one
+    observeEvent(wood_properties(), {
+      wood <- wood_properties()
+      if (inherits(wood, "WoodProperties")) {
+        d <- wood$wound_correction$initial_date
+        if (!is.null(d) && !is.na(d)) {
+          updateDateInput(session, "install_date", value = as.Date(substr(as.character(d), 1, 10)))
+        }
+      }
+    })
+
+    # The installation date drives the wound model. It is a real date (an input),
+    # never the first day of the data being analysed: trimming to a few days
+    # would otherwise make the wound "start" on the first of them.
+    observe({
+      req(vh_data())
+      tz <- data_tz(vh_data())
+      typed <- input$install_date
+      if (!is.null(typed) && length(typed) == 1L && !is.na(typed)) {
+        rv$initial_date <- as.POSIXct(paste(format(typed), "00:00:00"), tz = tz)
+        rv$initial_date_source <- "set"
+      } else {
+        start <- record_start()
+        if (is.null(start)) start <- min(vh_data()$datetime, na.rm = TRUE)
+        rv$initial_date <- start
+        rv$initial_date_source <- "record"
+      }
+    })
+
     # Display initial installation info
     output$initial_install_info <- renderUI({
       req(rv$initial_date)
       req(rv$initial_wound_mm)
 
+      first_data <- min(vh_data()$datetime, na.rm = TRUE)
+      days_before <- as.numeric(difftime(first_data, rv$initial_date, units = "days"))
+
       tagList(
+        if (identical(rv$initial_date_source, "record")) {
+          div(class = "alert alert-warning", style = "padding: 6px 10px; margin: 8px 0;",
+              icon("exclamation-triangle"),
+              " No installation date set: using the start of the loaded record.")
+        },
+        if (days_before >= 1) {
+          p(class = "help-text", style = "margin: 4px 0;",
+            sprintf("Your analysed data start %.0f days after installation.", days_before))
+        },
         tags$table(
           class = "table table-condensed",
           tags$tr(
@@ -452,7 +495,7 @@ woundCorrectionServer <- function(id,
       # Parse datetime
       datetime_str <- paste(input$reinstall_date, input$reinstall_time)
       datetime <- tryCatch({
-        as.POSIXct(datetime_str, format = "%Y-%m-%d %H:%M")
+        as.POSIXct(datetime_str, format = "%Y-%m-%d %H:%M", tz = data_tz(vh_data()))
       }, error = function(e) {
         showNotification("Invalid date/time format", type = "error")
         return(NULL)
@@ -604,9 +647,17 @@ woundCorrectionServer <- function(id,
         wood$wound_correction$initial_date <- rv$initial_date
 
         # Use final date/diameter from UI inputs (or YAML defaults if inputs empty)
-        # Prioritize UI inputs if provided
-        if (!is.null(input$final_measurement_date)) {
-          wood$wound_correction$final_date <- input$final_measurement_date
+        # Prioritize UI inputs if provided. The date is taken as midnight in the
+        # data's own zone so it compares correctly with the timestamps.
+        wc_tz <- data_tz(vh_data())
+        if (!is.null(input$final_measurement_date) && !is.na(input$final_measurement_date)) {
+          wood$wound_correction$final_date <-
+            as.POSIXct(paste(format(input$final_measurement_date), "00:00:00"), tz = wc_tz)
+          if (wood$wound_correction$final_date <= rv$initial_date) {
+            showNotification(
+              "The final measurement date is not after the installation date, so no wound growth is modelled.",
+              type = "warning", duration = 10)
+          }
         }
         if (!is.null(input$final_measurement_diameter)) {
           wood$wound_correction$final_diameter_mm <- input$final_measurement_diameter
@@ -654,10 +705,37 @@ woundCorrectionServer <- function(id,
               n_reinstalls <- nrow(rv$reinstallations)
             }
 
+            # The wound grows between real dates, so the script records them
+            wc <- wood$wound_correction
+            fmt_time <- function(x) sprintf('as.POSIXct("%s", tz = "%s")',
+                                            format(x, "%Y-%m-%d %H:%M:%S"), wc_tz)
+            wc_lines <- sprintf("wood_properties$wound_correction$initial_date <- %s",
+                                fmt_time(wc$initial_date))
+            if (!is.null(wc$final_date) && !is.null(wc$final_diameter_mm)) {
+              wc_lines <- c(wc_lines,
+                sprintf("wood_properties$wound_correction$final_date <- %s", fmt_time(wc$final_date)),
+                sprintf("wood_properties$wound_correction$final_diameter_mm <- %s",
+                        format(wc$final_diameter_mm)))
+            }
+            if (!is.null(wc$reinstall_dates) && length(wc$reinstall_dates) > 0) {
+              wc_lines <- c(wc_lines,
+                sprintf('wood_properties$wound_correction$reinstall_dates <- as.POSIXct(c(%s), tz = "%s")',
+                        paste(sprintf('"%s"', format(wc$reinstall_dates, "%Y-%m-%d %H:%M:%S")),
+                              collapse = ", "), wc_tz))
+              if (!is.null(wc$reinstall_measured_diameters)) {
+                wc_lines <- c(wc_lines,
+                  sprintf("wood_properties$wound_correction$reinstall_measured_diameters <- c(%s)",
+                          paste(format(wc$reinstall_measured_diameters), collapse = ", ")))
+              }
+            }
+
             code_tracker$add_step(
               step_name = "Apply Wound Correction",
-              code = sprintf(
-                'vh_corrected <- apply_wound_correction(
+              code = paste0(
+                "# Installation and final measurement dates define how the wound grows\n",
+                paste(wc_lines, collapse = "\n"),
+                sprintf(
+                '\nvh_corrected <- apply_wound_correction(
   vh_data = vh_data,
   probe_spacing = "%s",
   method = "%s",
@@ -665,7 +743,7 @@ woundCorrectionServer <- function(id,
 )',
                 wound_table,
                 input$wound_method
-              ),
+              )),
               description = sprintf("Wound correction applied (%s method)%s",
                                    input$wound_method,
                                    if (n_reinstalls > 0)
@@ -749,7 +827,9 @@ woundCorrectionServer <- function(id,
         drill_bit_diameter_mm = (rv$initial_wound_mm - 0.6), # Approximation: assume 0.6mm total wound
         wound_addition_mm = 0.3,
         initial_date = rv$initial_date,
-        final_date = input$final_measurement_date, # Use UI input
+        final_date = if (!is.null(input$final_measurement_date) && !is.na(input$final_measurement_date)) {
+          as.POSIXct(paste(format(input$final_measurement_date), "00:00:00"), tz = data_tz(vh_data()))
+        } else NULL, # Use UI input, as midnight in the data's zone
         final_diameter_mm = input$final_measurement_diameter, # Use UI input
         reinstall_dates = if(!is.null(rv$reinstallations) && is.data.frame(rv$reinstallations) && nrow(rv$reinstallations) > 0) rv$reinstallations$datetime else NULL,
         reinstall_measured_diameters = if(!is.null(rv$reinstallations) && is.data.frame(rv$reinstallations) && nrow(rv$reinstallations) > 0 && "measured_diameter_mm" %in% names(rv$reinstallations)) rv$reinstallations$measured_diameter_mm else NULL
@@ -765,7 +845,7 @@ woundCorrectionServer <- function(id,
       # Determine timeline range
       start_time <- rv$initial_date
       end_time <- if (!is.null(input$final_measurement_date)) {
-        as.POSIXct(input$final_measurement_date)
+        as.POSIXct(input$final_measurement_date, tz = data_tz(vh_data()))
       } else {
         # Default to today or last reinstall
         max(Sys.time(), max(rv$reinstallations$datetime, na.rm=TRUE))

@@ -157,7 +157,7 @@ sdmaUI <- function(id) {
 }
 
 # Server ----
-sdmaServer <- function(id, vh_calibrated, primary_method = reactive("HRM"), probe_config = reactive(NULL), wood_properties = reactive(NULL), method_thresholds = NULL, code_tracker = NULL) {
+sdmaServer <- function(id, vh_calibrated, primary_method = reactive("HRM"), probe_config = reactive(NULL), wood_properties = reactive(NULL), method_thresholds = NULL, code_tracker = NULL, hrm_only = reactive(FALSE)) {
   moduleServer(id, function(input, output, session) {
     ns <- session$ns
 
@@ -235,6 +235,25 @@ sdmaServer <- function(id, vh_calibrated, primary_method = reactive("HRM"), prob
 
     # Calibration requirement warning output
     output$calibration_warning <- renderUI({
+      # HRM alone (e.g. logger-summary data): sDMA switches between methods, so it
+      # does not apply. Say so rather than asking for a calibration that cannot run.
+      if (isTRUE(hrm_only())) {
+        return(box(
+          width = 12,
+          title = NULL,
+          status = "info",
+          solidHeader = FALSE,
+          div(
+            style = "padding: 10px;",
+            p(icon("info-circle", class = "fa-lg"),
+              strong(" Not applicable: only HRM is present")),
+            p("sDMA switches between HRM and a secondary method (MHR or Tmax). ",
+              "With HRM alone there is nothing to switch, so continue to ",
+              strong("Flux Density"), ".")
+          )
+        ))
+      }
+
       # Check if calibration data is available
       vh_data <- vh_calibrated()
 

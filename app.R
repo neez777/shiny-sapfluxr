@@ -88,10 +88,15 @@ library(fresh)
 
 # Load sapfluxr package (use library() to avoid namespace conflicts with shinydashboard::box)
 # During development, install first with: devtools::install("E:/R/project/sapfluxr")
+#  devtools::install("E:/R/project/sapfluxr")
 library(sapfluxr)
 
 # Source modules
 source("modules/notify_helper.R")
+source("modules/mod_util_clock_alignment.R")
+source("modules/mod_1a_tree_details.R")
+source("modules/mod_util_series_upload.R")
+source("modules/mod_1f_data_trimming.R")
 source("modules/mod_1_data_upload.R")
 source("modules/mod_util_weather_upload.R")
 source("modules/mod_util_clock_drift.R")
@@ -212,7 +217,14 @@ ui <- tagList(
 
       sidebarMenu(
         id = "sidebar",
-        menuItem("1. Data Upload", tabName = "upload", icon = icon("upload")),
+        menuItem("1. Data Input", icon = icon("upload"), startExpanded = TRUE,
+          menuSubItem("Tree Details", tabName = "tree_details", icon = icon("tree")),
+          menuSubItem("Heat Pulse Data", tabName = "upload", icon = icon("heartbeat")),
+          menuSubItem("Weather", tabName = "weather", icon = icon("cloud-sun")),
+          menuSubItem("Dendrometer", tabName = "dendrometer", icon = icon("ruler-vertical")),
+          menuSubItem("Soil Moisture", tabName = "soil_moisture", icon = icon("water")),
+          menuSubItem("Data Trimming", tabName = "data_trimming", icon = icon("scissors"))
+        ),
         menuItem("2. Configuration", tabName = "config", icon = icon("cog")),
         menuItem("3. Calculations", tabName = "methods", icon = icon("calculator")),
         menuItem("4. Visualise (Raw HPV)", tabName = "visualise_raw", icon = icon("chart-line")),
@@ -364,10 +376,22 @@ ui <- tagList(
 
     tabItems(
 
-      # Tab 1: Data Upload ----
+      # Tab 1: Data Input ----
+      tabItem(
+        tabName = "tree_details",
+        h2("Tree Details"),
+        treeDetailsUI("tree_details")
+      ),
+
+      tabItem(
+        tabName = "weather",
+        h2("Weather"),
+        weatherUploadUI("weather_upload")
+      ),
+
       tabItem(
         tabName = "upload",
-        h2("Data Upload"),
+        h2("Heat Pulse Data"),
 
         fluidRow(
           column(
@@ -392,27 +416,23 @@ ui <- tagList(
               collapsed = TRUE,
 
               clockDriftUI("clock_drift")
-            ),
-            box(
-              width = NULL,
-              title = "Trim Incomplete Days (Optional)",
-              status = "warning",
-              solidHeader = TRUE,
-              collapsible = TRUE,
-              collapsed = TRUE,
-
-              dataTrimUI("clock_drift")
-            ),
-            box(
-              width = NULL,
-              title = "Upload Weather Data (Optional)",
-              status = "warning",
-              solidHeader = TRUE,
-              collapsible = TRUE,
-              collapsed = TRUE,
-
-              weatherUploadUI("weather_upload")
             )
+          )
+        ),
+
+        fluidRow(
+          box(
+            width = 12,
+            title = "Clock Alignment",
+            status = "success",
+            solidHeader = TRUE,
+            collapsible = TRUE,
+
+            p(class = "help-text",
+              "Check what this logger's clock reads. Some loggers record UTC, others local",
+              "time. The peak of the daily cycle should follow solar noon (dashed line)",
+              "by an hour or two."),
+            clockAlignmentUI("hp_align")
           )
         ),
 
@@ -426,6 +446,24 @@ ui <- tagList(
             verbatimTextOutput("data_summary")
           )
         )
+      ),
+
+      tabItem(
+        tabName = "dendrometer",
+        h2("Dendrometer"),
+        seriesUploadUI("dendro", "dendrometer")
+      ),
+
+      tabItem(
+        tabName = "soil_moisture",
+        h2("Soil Moisture"),
+        seriesUploadUI("soil", "soil_moisture")
+      ),
+
+      tabItem(
+        tabName = "data_trimming",
+        h2("Data Trimming"),
+        dataTrimmingUI("data_trimming")
       ),
 
       # Tab 2: Configuration ----
@@ -614,10 +652,10 @@ server <- function(input, output, session) {
   }, ignoreNULL = FALSE)
 
   # Pipeline stage order and sidebar tabName mapping
-  STAGE_ORDER <- c("upload", "config", "methods", "corrections", "wound",
+  STAGE_ORDER <- c("upload", "trim", "config", "methods", "corrections", "wound",
                    "calibration", "sdma", "flux", "radial", "aggregation")
   STAGE_TAB <- c(
-    upload = "upload", config = "config", methods = "methods",
+    upload = "upload", trim = "data_trimming", config = "config", methods = "methods",
     corrections = "corrections", wound = "wound_correction",
     calibration = "calibration", sdma = "sdma", flux = "flux_density",
     radial = "radial_integration", aggregation = "aggregation"
@@ -632,7 +670,9 @@ server <- function(input, output, session) {
   # Reactive values to store data across modules
   rv <- reactiveValues(
     heat_pulse_data = NULL,
-    corrected_data = NULL,
+    hp_prealign = NULL,        # heat pulse data before clock alignment (after any drift fix)
+    summary_analysis = NULL,   # logger-summary deployment after alignment and trimming
+    corrected_data = NULL,     # raw heat pulse data used for analysis (aligned, then trimmed)
     probe_config = NULL,
     wood_properties = NULL,
     selected_methods = NULL,
@@ -642,7 +682,7 @@ server <- function(input, output, session) {
     daily_vpd = NULL,
     flux_data = NULL,
     stage_complete = list(
-      upload = FALSE, config = FALSE, methods = FALSE, corrections = FALSE,
+      upload = FALSE, trim = FALSE, config = FALSE, methods = FALSE, corrections = FALSE,
       wound = FALSE, calibration = FALSE, sdma = FALSE, flux = FALSE,
       radial = FALSE, aggregation = FALSE
     )
@@ -686,7 +726,7 @@ server <- function(input, output, session) {
       default_method <- function(outer, inner) {
         list(outer = outer, inner = inner, raw_width = 1.0, raw_style = "solid", corrected_width = 0.7, corrected_style = "solid")
       }
-      
+
       loaded_settings <- list(
         methods = list(
           HRM = default_method("#1f77b4", "#aec7e8"),
@@ -716,7 +756,11 @@ server <- function(input, output, session) {
   settingsServer("settings", plot_settings_rv)
 
   # Module: Data Upload
-  uploaded_data <- dataUploadServer("data_upload", code_tracker = code_tracker)
+  # Returns raw-trace data, or (for a logger-summary export) one deployment whose
+  # velocities the logger has already calculated.
+  upload <- dataUploadServer("data_upload", code_tracker = code_tracker)
+  uploaded_data <- upload$heat_pulse_data
+  summary_vh <- upload$summary_vh
 
   # Store uploaded data
   observe({
@@ -724,10 +768,45 @@ server <- function(input, output, session) {
     rv$heat_pulse_data <- uploaded_data()
   })
 
+  # A logger-summary deployment replaces any raw-trace data. Its velocities are
+  # already calculated, so everything that needs raw traces (clock drift, the HPV
+  # calculation, the pulse trace) is bypassed rather than fed stale data.
+  observeEvent(summary_vh(), {
+    req(summary_vh())
+    rv$heat_pulse_data <- NULL
+    rv$hp_prealign <- NULL
+    rv$corrected_data <- NULL
+    mark_stage_done("upload")
+  }, ignoreNULL = TRUE)
+
+  # Module: Tree Details. The site location gives the analysis time zone: local
+  # standard time, used for every data source.
+  tree <- treeDetailsServer("tree_details", code_tracker = code_tracker)
+  site_location <- tree$site_location
+
+  # Whole local days chosen on the Data Trimming page (NULL keeps everything)
+  trim_days <- reactiveVal(NULL)
+  trim_tz <- reactive(site_location()$analysis_tz)
+  trimmed <- function(x) {
+    days <- trim_days()
+    if (is.null(days) || is.null(x)) return(x)
+    sapfluxr::trim_to_days(x, days, tz = trim_tz())
+  }
+
   # Module: Weather Upload
   weather_outputs <- weatherUploadServer("weather_upload",
-                                         heat_pulse_data = reactive(rv$corrected_data),
-                                         code_tracker = code_tracker)
+                                         code_tracker = code_tracker,
+                                         site_location = site_location,
+                                         trim_days = trim_days,
+                                         trim_tz = trim_tz)
+
+  # Modules: Dendrometer and Soil Moisture (raw logger units, one series each)
+  dendro_out <- seriesUploadServer("dendro", "dendrometer", code_tracker = code_tracker,
+                                   site_location = site_location, trim_days = trim_days,
+                                   trim_tz = trim_tz)
+  soil_out <- seriesUploadServer("soil", "soil_moisture", code_tracker = code_tracker,
+                                 site_location = site_location, trim_days = trim_days,
+                                 trim_tz = trim_tz)
 
   # Store weather data
   observe({
@@ -740,17 +819,90 @@ server <- function(input, output, session) {
   corrected_data <- clockDriftServer("clock_drift", uploaded_data,
                                      code_tracker = code_tracker)
 
-  # Store corrected data (or use original if no correction)
+  # Heat pulse data before clock alignment: the upload, after any drift correction
   observe({
-    if (!is.null(corrected_data())) {
-      rv$corrected_data <- corrected_data()
+    if (!is.null(summary_vh())) {
+      rv$hp_prealign <- NULL
+    } else if (!is.null(corrected_data())) {
+      rv$hp_prealign <- corrected_data()
     } else if (!is.null(rv$heat_pulse_data)) {
-      rv$corrected_data <- rv$heat_pulse_data
+      rv$hp_prealign <- rv$heat_pulse_data
     }
   })
 
+  # Clock alignment: move the logger clock onto the analysis time zone
+  hp_align <- clockAlignmentServer(
+    "hp_align",
+    source = reactive(if (!is.null(summary_vh())) summary_vh() else rv$hp_prealign),
+    site_location = site_location,
+    default_clock = "local",
+    step_name = "Align Heat Pulse Clock",
+    data_var = function() if (!is.null(summary_vh())) "vh_results" else "heat_pulse_data",
+    code_tracker = code_tracker
+  )
+
+  # Module: Data Trimming. Each loaded source, after clock alignment, is shown on
+  # its own availability timeline; the chosen whole days apply to every source.
+  quietly <- function(expr) tryCatch(expr, error = function(e) NULL)
+  dataTrimmingServer(
+    "data_trimming",
+    sources = reactive(list(
+      "Heat pulse" = quietly(hp_align$aligned()),
+      "Weather" = quietly(weather_outputs$aligned()),
+      "Dendrometer" = quietly(dendro_out$aligned()),
+      "Soil moisture" = quietly(soil_out$aligned())
+    )),
+    source_vars = reactive(c(
+      "Heat pulse" = if (!is.null(summary_vh())) "vh_results" else "heat_pulse_data",
+      "Weather" = "weather", "Dendrometer" = "dendro", "Soil moisture" = "soil"
+    )),
+    tz = trim_tz,
+    trim_days = trim_days,
+    has_weather_vpd = reactive(!is.null(weather_outputs$weather_vpd())),
+    code_tracker = code_tracker
+  )
+
+  # The trim tick shows when days have been chosen
+  observe({
+    if (!is.null(trim_days())) {
+      mark_stage_done("trim")
+    } else {
+      isolate(rv$stage_complete[["trim"]] <- FALSE)
+    }
+  })
+
+  # Analysis data: aligned, then trimmed. Every later module keeps reading
+  # rv$corrected_data (raw traces) or rv$summary_analysis (logger summaries).
+  observe({
+    from_summary <- !is.null(summary_vh())
+    if (!from_summary && is.null(rv$hp_prealign)) return()
+    out <- tryCatch(trimmed(hp_align$aligned()), error = function(e) NULL)
+    if (from_summary) {
+      rv$summary_analysis <- out
+      rv$corrected_data <- NULL
+    } else {
+      rv$corrected_data <- out
+      rv$summary_analysis <- NULL
+    }
+  })
+
+  # The full loaded record (clock-aligned, before trimming). Installation and wound
+  # dates belong to the whole deployment, so they must not follow the trimmed days.
+  untrimmed_record <- reactive({
+    if (!is.null(summary_vh())) return(NULL)
+    quietly(hp_align$aligned())
+  })
+  record_start <- reactive({
+    a <- quietly(hp_align$aligned())
+    if (is.null(a)) return(NULL)
+    t <- if (inherits(a, "heat_pulse_data")) a$diagnostics$datetime else a$datetime
+    if (length(t) == 0L || all(is.na(t))) NULL else min(t, na.rm = TRUE)
+  })
+
   # Module: Configuration
-  configs <- configServer("config", reactive(rv$corrected_data), code_tracker = code_tracker)
+  configs <- configServer("config", untrimmed_record, code_tracker = code_tracker,
+                          tree_yaml = tree$tree_yaml, yaml_name = tree$yaml_name,
+                          site_location = site_location)
 
   # Store configurations
   observe({
@@ -767,7 +919,8 @@ server <- function(input, output, session) {
     heat_pulse_data = reactive(rv$corrected_data),
     probe_config = configs$probe_config,
     wood_properties = configs$wood_properties,
-    code_tracker = code_tracker
+    code_tracker = code_tracker,
+    summary_vh = reactive(rv$summary_analysis)
   )
 
   # Store results for downstream stages and visualisation.
@@ -809,6 +962,7 @@ server <- function(input, output, session) {
     vh_data = corrected_vh,
     wood_properties = configs$wood_properties,
     probe_config = configs$probe_config,
+    record_start = record_start,
     code_tracker = code_tracker,
     plot_settings = plot_settings_rv
   )
@@ -848,7 +1002,11 @@ server <- function(input, output, session) {
     primary_method = calibration_results$primary_method,
     probe_config = reactive(rv$probe_config),
     wood_properties = reactive(rv$wood_properties),
-    code_tracker = code_tracker
+    code_tracker = code_tracker,
+    hrm_only = reactive({
+      m <- rv$calc_methods
+      !is.null(m) && length(setdiff(m, "HRM")) == 0
+    })
   )
 
   # Module: sDMA Validation (Tab 7b)
@@ -899,6 +1057,7 @@ server <- function(input, output, session) {
     "radial_integration",
     flux_data = flux_results$flux_data,
     wood_properties = reactive(rv$wood_properties),
+    probe_config = configs$probe_config,
     code_tracker = code_tracker,
     plot_settings = plot_settings_rv
   )
@@ -1035,6 +1194,14 @@ server <- function(input, output, session) {
 
   # Data Summary Output
   output$data_summary <- renderPrint({
+    # Logger-summary deployment: no raw traces, so summarise the deployment
+    if (!is.null(rv$summary_analysis)) {
+      cat("=== Logger-Summary Deployment ===\n\n")
+      print(as.data.frame(sapfluxr::summarise_deployments(rv$summary_analysis)), row.names = FALSE)
+      cat("\nProcessed pulses only: there are no raw temperature traces.\n")
+      return(invisible(NULL))
+    }
+
     req(rv$corrected_data)
 
     data <- rv$corrected_data
@@ -1113,7 +1280,8 @@ server <- function(input, output, session) {
   toolProbeServer("tool_probe")
 
   # Module: Tool - Wood Properties
-  toolWoodServer("tool_wood", heat_pulse_data = heat_pulse_data)
+  toolWoodServer("tool_wood", heat_pulse_data = untrimmed_record,
+                 site_location = site_location)
 
 }
 

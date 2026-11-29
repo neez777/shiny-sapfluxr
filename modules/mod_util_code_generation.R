@@ -7,8 +7,12 @@
 # Canonical pipeline steps — only these names are recorded in the generated script.
 # Visualisation/validation step names are silently dropped by add_step().
 CALC_STEPS <- c(
-  "Load Heat Pulse Data", "Apply Clock Drift Correction", "Trim Incomplete Days",
-  "Upload Weather Data", "Calculate VPD",
+  "Set Site Location",
+  "Load Heat Pulse Data", "Apply Clock Drift Correction", "Align Heat Pulse Clock",
+  "Upload Weather Data", "Align Weather Clock", "Calculate VPD",
+  "Load Dendrometer Data", "Align Dendrometer Clock",
+  "Load Soil Moisture Data", "Align Soil Moisture Clock",
+  "Trim to Selected Days",
   "Configure Probe", "Configure Wood Properties",
   "Calculate Heat Pulse Velocity",
   "Detect Changepoints", "Apply Spacing Correction",
@@ -16,15 +20,17 @@ CALC_STEPS <- c(
   "Convert to Sap Flux Density", "Calculate Tree Water Use", "Temporal Aggregation"
 )
 # Highest CALC_STEPS index each tick-stage "owns" — used by remove_steps_after().
-# Clock drift / trimming / weather / VPD have no tick of their own: they live in the
-# upload region (re-uploading wipes them) but survive re-runs of config and later
-# heat-pulse stages, so weather/VPD inputs are not lost when recalculating the chain.
-# Corrections owns both changepoint detection and the spacing correction it feeds.
-# Flux owns only the Jv conversion (step 14); radial integration owns tree water use
-# (step 15) so the two split pages trim independently in the cascade.
+# "upload" owns every data-input step through the soil moisture clock (steps 1-11),
+# so loading a heat pulse file does not wipe weather, dendrometer or soil steps; a
+# re-loaded source removes its own stale steps by name (remove_steps_named()).
+# "trim" owns the day selection (step 12). Corrections owns both changepoint
+# detection and the spacing correction it feeds. Flux owns only the Jv conversion
+# (step 21); radial integration owns tree water use (step 22) so the two split
+# pages trim independently in the cascade.
 STAGE_MAX_STEP <- c(
-  upload = 1L, config = 7L, methods = 8L, corrections = 10L, wound = 11L,
-  calibration = 12L, sdma = 13L, flux = 14L, radial = 15L, aggregation = 16L
+  upload = 11L, trim = 12L, config = 14L, methods = 15L, corrections = 17L,
+  wound = 18L, calibration = 19L, sdma = 20L, flux = 21L, radial = 22L,
+  aggregation = 23L
 )
 
 # R6 Class for Code Tracking ----
@@ -57,6 +63,14 @@ CodeTracker <- R6::R6Class(
 
     clear = function() {
       self$steps <- list()
+      invisible(self)
+    },
+
+    # Drop specific steps, e.g. a source's clock steps when that source is re-loaded
+    remove_steps_named = function(step_names) {
+      if (length(self$steps) == 0) return(invisible(self))
+      keep <- vapply(self$steps, function(s) !s$name %in% step_names, logical(1))
+      self$steps <- self$steps[keep]
       invisible(self)
     },
 
@@ -406,6 +420,10 @@ codeGenerationServer <- function(id) {
       },
       remove_steps_after = function(stage) {
         tracker$remove_steps_after(stage)
+        trigger(isolate(trigger()) + 1)
+      },
+      remove_steps_named = function(step_names) {
+        tracker$remove_steps_named(step_names)
         trigger(isolate(trigger()) + 1)
       }
     ))
