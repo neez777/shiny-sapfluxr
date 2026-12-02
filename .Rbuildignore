@@ -1,6 +1,13 @@
 ^.*\.Rproj$
 ^\.Rproj\.user$
 ^app\.R$
-^www$
 ^\.positai$
 ^\.claude$
+^knowledge_docs$
+^WORKFLOW_SIMPLE\.mmd$
+^test_corrections_module\.R$
+^Rplots\.pdf$
+^\.RData$
+^\.RDataTmp$
+^\.Rhistory$
+^LICENSE$

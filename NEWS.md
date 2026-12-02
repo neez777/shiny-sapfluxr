@@ -1,3 +1,33 @@
+# shinysapfluxr (development version)
+
+A ground-up rebuild on the rebuilt sapfluxr (0.9.3.9000). The legacy app is
+tagged `legacy-app-0.6.0`.
+
+* The app is now an R package (`shinysapfluxr::run_app()`); `app.R` still runs
+  it from its folder.
+* One analysis object. The app holds a single sapfluxr `sapflow` object, and
+  every page changes it through the matching sapfluxr step. Nothing is
+  calculated in the app itself.
+* The reproducible script comes from `sapfluxr::write_script()`, built from
+  the analysis history, so it always matches what was run. The download is a
+  zip with the script, any probe or wood YAML edited in the app, and a README
+  listing the data files.
+* Running a step again removes the results of later steps, and each page says
+  whether its step has run, is ready, or can't run and why
+  (`sapfluxr::pipeline_status()`).
+* Data input: one import page for heat pulse data (raw traces or logger
+  velocities), weather, dendrometer and soil moisture, with presets, a column
+  mapper, a unit picker for files holding several loggers or probes, clock
+  drift, and a clock check against solar noon.
+* New pages for zero-flow detection (stable nights from any of sap flow, VPD,
+  soil moisture, wind and dendrometer; changepoints; chosen dates; cut stem),
+  the sensor position check, gap filling with a preview, and an interactive
+  velocity explorer with pulse traces.
+* Removed: the Settings page (plot colours come from sapfluxr), the separate
+  probe and wood tool pages (now part of Setup), the separate validation
+  pages (their plots are on the step pages), and the hand-written code
+  generator.
+
 # shiny-sapfluxr 0.6.0
 
 ## Breaking Changes

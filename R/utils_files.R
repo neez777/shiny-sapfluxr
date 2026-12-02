@@ -1,0 +1,194 @@
+# Files: uploaded data names, the session folder for YAML settings, and the
+# script export.
+
+#' Folder for files written during this session
+#'
+#' Wood and probe settings edited in the app are written here as YAML, so the
+#' exported script can read them from files of the same name.
+#'
+#' @param session Shiny session.
+#' @return Path with forward slashes; the folder exists.
+#' @keywords internal
+#' @noRd
+session_dir <- function(session = shiny::getDefaultReactiveDomain()) {
+  token <- if (is.null(session)) "test" else session$token
+  path <- file.path(tempdir(), paste0("sapfluxr_app_", token))
+  dir.create(path, showWarnings = FALSE, recursive = TRUE)
+  normalizePath(path, winslash = "/", mustWork = TRUE)
+}
+
+#' Replace the file path in an imported table's recorded call
+#'
+#' Readers record the call that re-reads the file. For an upload, that path is
+#' a temporary copy, so the original file name (or a `system.file()` call for
+#' the example data) is put in its place.
+#'
+#' @param data Result of a sapfluxr reader: a table, a heat pulse data object,
+#'   or a named list of tables (several units in one file).
+#' @param file A file name, or a language object such as
+#'   `quote(system.file("extdata", "x.txt", package = "sapfluxr"))`.
+#' @return `data` with the `file` argument of its `sapfluxr_call` replaced.
+#' @keywords internal
+#' @noRd
+set_source_name <- function(data, file) {
+  if (is.null(data)) return(NULL)
+  if (is.list(data) && !is.data.frame(data) && !inherits(data, "heat_pulse_data")) {
+    out <- lapply(data, set_source_name, file = file)
+    attributes(out) <- attributes(data)
+    return(out)
+  }
+  call <- attr(data, "sapfluxr_call")
+  if (!is.call(call)) return(data)
+  call$file <- file
+  attr(data, "sapfluxr_call") <- call
+  data
+}
+
+#' Recorded name of an example file in sapfluxr
+#'
+#' @param name File name in `sapfluxr/inst/extdata`.
+#' @return A `system.file()` call.
+#' @keywords internal
+#' @noRd
+example_file_call <- function(name) {
+  bquote(system.file("extdata", .(name), package = "sapfluxr"))
+}
+
+#' Path of an example file in sapfluxr
+#'
+#' @param name File name in `sapfluxr/inst/extdata`.
+#' @return Path.
+#' @keywords internal
+#' @noRd
+example_file_path <- function(name) {
+  path <- system.file("extdata", name, package = "sapfluxr")
+  if (!nzchar(path)) stop("The sapfluxr example file '", name, "' was not found.", call. = FALSE)
+  path
+}
+
+#' Combine dendrometer and soil moisture tables into one series table
+#'
+#' The recorded calls are combined too, so the exported script rebuilds the
+#' table with `rbind()`.
+#'
+#' @param parts List of series tables, some possibly `NULL`.
+#' @return One table, or `NULL` when there is none.
+#' @keywords internal
+#' @noRd
+combine_series <- function(parts) {
+  parts <- Filter(Negate(is.null), parts)
+  if (length(parts) == 0) return(NULL)
+  if (length(parts) == 1) return(parts[[1]])
+  calls <- lapply(parts, attr, "sapfluxr_call")
+  columns <- c("datetime", "series", "variable", "value", "unit")
+  tables <- lapply(parts, function(p) {
+    p <- as.data.frame(p)[columns]
+    attr(p, "sapfluxr_call") <- NULL
+    p
+  })
+  out <- do.call(rbind, tables)
+  if (all(vapply(calls, is.language, logical(1)))) {
+    calls <- lapply(calls, function(cl) call("[", cl, columns))
+    attr(out, "sapfluxr_call") <- as.call(c(list(as.name("rbind")), calls))
+  }
+  out
+}
+
+#' The analysis script with session paths made relative
+#'
+#' @param x A `sapflow` object.
+#' @param dir The session folder.
+#' @return Character vector of script lines.
+#' @keywords internal
+#' @noRd
+app_script <- function(x, dir = session_dir()) {
+  lines <- unclass(sapfluxr::write_script(x))
+  lines <- gsub(paste0(dir, "/"), "", lines, fixed = TRUE)
+  c(lines[1:2],
+    "# Exported from the sapfluxr app. Put the data files and any YAML files",
+    "# from the download in the working directory before running it.",
+    lines[-(1:2)])
+}
+
+#' Settings files the script refers to
+#'
+#' @param x A `sapflow` object.
+#' @param dir The session folder.
+#' @return Paths of YAML files in the session folder named in the history.
+#' @keywords internal
+#' @noRd
+script_settings_files <- function(x, dir = session_dir()) {
+  files <- list.files(dir, pattern = "\\.ya?ml$", full.names = TRUE)
+  script <- paste(unclass(sapfluxr::write_script(x)), collapse = "\n")
+  files[vapply(basename(files), function(f) grepl(f, script, fixed = TRUE), logical(1))]
+}
+
+#' Write the script and its settings files into a zip
+#'
+#' @param x A `sapflow` object.
+#' @param zipfile Output path.
+#' @param dir The session folder.
+#' @return `zipfile`, invisibly.
+#' @keywords internal
+#' @noRd
+write_script_zip <- function(x, zipfile, dir = session_dir()) {
+  staging <- tempfile("sapfluxr_script_")
+  dir.create(staging)
+  on.exit(unlink(staging, recursive = TRUE), add = TRUE)
+
+  script_name <- paste0(make_file_stem(x$tree$tree_id), "_analysis.R")
+  writeLines(app_script(x, dir), file.path(staging, script_name))
+  settings <- script_settings_files(x, dir)
+  if (length(settings) > 0) file.copy(settings, staging)
+
+  data_files <- script_data_files(x)
+  readme <- c(
+    paste0("sapfluxr analysis of tree ", x$tree$tree_id),
+    "",
+    paste0("Run ", script_name, " in R with this folder as the working directory."),
+    if (length(data_files) > 0) {
+      c("It reads these data files, which must be placed here too:",
+        paste0("  ", data_files))
+    },
+    if (length(settings) > 0) {
+      c("Settings files included:", paste0("  ", basename(settings)))
+    }
+  )
+  writeLines(readme, file.path(staging, "README.txt"))
+  zip::zipr(zipfile, list.files(staging, full.names = TRUE))
+  invisible(zipfile)
+}
+
+#' Data files read by the script (not the shipped examples)
+#'
+#' @param x A `sapflow` object.
+#' @return Character vector of file names.
+#' @keywords internal
+#' @noRd
+script_data_files <- function(x) {
+  inputs <- x$history[[1]]$inputs %||% list()
+  files <- unlist(lapply(inputs, function(call) {
+    found <- character()
+    walk <- function(e) {
+      if (!is.call(e)) return()
+      if (!is.null(names(e)) && "file" %in% names(e) && is.character(e$file)) {
+        found <<- c(found, e$file)
+      }
+      for (part in as.list(e)[-1]) walk(part)
+    }
+    walk(call)
+    found
+  }))
+  unique(basename(files))
+}
+
+#' A safe file name stem
+#'
+#' @param text Text such as a tree id.
+#' @return Text with only letters, digits, `_` and `-`.
+#' @keywords internal
+#' @noRd
+make_file_stem <- function(text) {
+  stem <- gsub("[^A-Za-z0-9_-]+", "_", text %||% "tree")
+  if (!nzchar(stem)) "tree" else stem
+}

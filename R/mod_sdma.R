@@ -1,0 +1,203 @@
+#' sDMA module UI
+#'
+#' @param id Module namespace identifier.
+#' @keywords internal
+#' @noRd
+mod_sdma_ui <- function(id) {
+  ns <- shiny::NS(id)
+  shiny::fluidRow(
+    shiny::column(
+      4,
+      shinydashboard::box(
+        width = NULL,
+        title = "Settings",
+        status = "primary",
+        solidHeader = TRUE,
+        shiny::selectInput(
+          ns("secondary"),
+          "Secondary method",
+          choices = c("Automatic" = ""),
+          selected = ""
+        ),
+        shiny::numericInput(
+          ns("threshold"),
+          "Peclet threshold (blank = default, 1)",
+          value = NA,
+          min = 0,
+          step = 0.1
+        ),
+        help_text(
+          "Pulses at or above the threshold use the calibrated secondary method; others keep HRM. A sensor whose secondary method was not calibrated keeps HRM throughout."
+        ),
+        shiny::actionButton(
+          ns("run"),
+          "Apply sDMA",
+          icon = shiny::icon("play"),
+          class = "btn-primary"
+        )
+      )
+    ),
+    shiny::column(
+      8,
+      shiny::uiOutput(ns("banner")),
+      shinydashboard::box(
+        width = NULL,
+        title = "Velocity",
+        status = "info",
+        solidHeader = TRUE,
+        shiny::plotOutput(ns("plot"), height = "420px")
+      ),
+      shinydashboard::box(
+        width = NULL,
+        title = "Method used",
+        status = "info",
+        solidHeader = TRUE,
+        DT::DTOutput(ns("method_counts")),
+        shiny::uiOutput(ns("peclet_ui"))
+      )
+    )
+  )
+}
+
+#' sDMA module server
+#'
+#' @param id Module namespace identifier.
+#' @param project Reactive value holding the sapflow object.
+#' @param status Reactive returning pipeline status.
+#' @keywords internal
+#' @noRd
+mod_sdma_server <- function(id, project, status) {
+  shiny::moduleServer(id, function(input, output, session) {
+    ns <- session$ns
+
+    output$banner <- shiny::renderUI({
+      step_banner(step_state(status(), "apply_sdma"), "sDMA")
+    })
+
+    shiny::observe({
+      x <- project()
+      cal_methods <- character(0)
+      if (!is.null(x) && !is.null(x$calibration) && is.data.frame(x$calibration$fits)) {
+        fits <- x$calibration$fits
+        if (all(c("calibrated", "method") %in% names(fits))) {
+          is_cal <- !is.na(fits$calibrated) & as.logical(fits$calibrated)
+          cal_methods <- sort(unique(as.character(fits$method[is_cal])))
+        }
+      }
+      choices <- c("Automatic" = "", stats::setNames(cal_methods, cal_methods))
+      current <- shiny::isolate(input$secondary)
+      selected <- if (!is.null(current) && current %in% unname(choices)) current else ""
+      shiny::updateSelectInput(
+        session,
+        "secondary",
+        choices = choices,
+        selected = selected
+      )
+    })
+
+    shiny::observeEvent(input$run, {
+      args <- list(
+        secondary = text_or_null(input$secondary),
+        threshold = num_or_null(input$threshold)
+      )
+      run_step(project, "apply_sdma", args, label = "sDMA")
+    })
+
+    output$plot <- shiny::renderPlot({
+      x <- project()
+      shiny::req(x)
+      vel <- x$velocity
+      shiny::validate(
+        shiny::need(
+          !is.null(vel) && ("vh_sdma_cm_hr" %in% names(vel) || "sdma_source" %in% names(vel)),
+          "Apply sDMA to see the combined velocity plot."
+        )
+      )
+      tryCatch(
+        sapfluxr::plot_velocity(x, column = "vh_cm_hr", methods = "HRM"),
+        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
+      )
+    })
+
+    output$method_counts <- DT::renderDT({
+      x <- project()
+      shiny::req(x)
+      vel <- x$velocity
+      shiny::validate(
+        shiny::need(
+          !is.null(vel) && "sdma_source" %in% names(vel),
+          "Apply sDMA to see the methods used."
+        )
+      )
+      hrm <- vel[vel$method == "HRM", , drop = FALSE]
+      shiny::validate(
+        shiny::need(nrow(hrm) > 0, "No HRM velocity rows are available.")
+      )
+      sensors <- unique(hrm$sensor_position)
+      rows <- lapply(sensors, function(s) {
+        sub <- hrm[hrm$sensor_position == s, , drop = FALSE]
+        src <- ifelse(is.na(sub$sdma_source), "Missing", as.character(sub$sdma_source))
+        counts <- table(src)
+        total <- nrow(sub)
+        data.frame(
+          sensor_position = rep(s, length(counts)),
+          sdma_source = names(counts),
+          n = as.integer(counts),
+          percent = round(100 * as.numeric(counts) / total, 1),
+          stringsAsFactors = FALSE
+        )
+      })
+      tbl <- do.call(rbind, rows)
+      rownames(tbl) <- NULL
+      app_table(tbl)
+    })
+
+    output$peclet_ui <- shiny::renderUI({
+      x <- project()
+      shiny::req(x)
+      vel <- x$velocity
+      if (is.null(vel) || !"peclet" %in% names(vel)) {
+        return(NULL)
+      }
+      hrm <- vel[vel$method == "HRM", , drop = FALSE]
+      if (nrow(hrm) == 0) {
+        return(NULL)
+      }
+      shiny::tagList(
+        shiny::tags$hr(),
+        shiny::tags$h5("Peclet number quantiles"),
+        DT::DTOutput(ns("peclet_quantiles"))
+      )
+    })
+
+    output$peclet_quantiles <- DT::renderDT({
+      x <- project()
+      shiny::req(x)
+      vel <- x$velocity
+      shiny::req(!is.null(vel), "peclet" %in% names(vel))
+      hrm <- vel[vel$method == "HRM", , drop = FALSE]
+      shiny::req(nrow(hrm) > 0)
+      sensors <- unique(hrm$sensor_position)
+      rows <- lapply(sensors, function(s) {
+        pe <- hrm$peclet[hrm$sensor_position == s]
+        pe <- pe[!is.na(pe)]
+        if (length(pe) == 0) {
+          qs <- c(NA_real_, NA_real_, NA_real_, NA_real_)
+        } else {
+          qs <- as.numeric(stats::quantile(pe, probs = c(0, 0.5, 0.95, 1), names = FALSE))
+        }
+        data.frame(
+          sensor_position = s,
+          min = qs[1],
+          median = qs[2],
+          p95 = qs[3],
+          max = qs[4],
+          stringsAsFactors = FALSE
+        )
+      })
+      tbl <- do.call(rbind, rows)
+      rownames(tbl) <- NULL
+      app_table(tbl)
+    })
+  })
+}

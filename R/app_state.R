@@ -1,0 +1,162 @@
+# Running sapfluxr steps from the app.
+#
+# The app holds one sapflow object in a reactiveVal (`project`). Every page
+# changes it through run_step(), which calls the exported sapfluxr step,
+# reports its messages and warnings, and leaves the object unchanged when the
+# step fails. The analysis history inside the object drives the exported
+# script, so the app never writes code itself.
+
+#' Run an expression and collect its messages, warnings and error
+#'
+#' @param fun A function of no arguments.
+#' @return List with `value` (the result, or `NULL` on error), `messages`,
+#'   `warnings` (character vectors) and `error` (message or `NULL`).
+#' @keywords internal
+#' @noRd
+capture_conditions <- function(fun) {
+  messages <- character()
+  warnings <- character()
+  value <- withCallingHandlers(
+    tryCatch(fun(), error = function(e) e),
+    message = function(m) {
+      messages <<- c(messages, trimws(conditionMessage(m)))
+      invokeRestart("muffleMessage")
+    },
+    warning = function(w) {
+      warnings <<- c(warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  if (inherits(value, "error")) {
+    return(list(value = NULL, messages = messages, warnings = warnings,
+                error = conditionMessage(value)))
+  }
+  list(value = value, messages = messages, warnings = warnings, error = NULL)
+}
+
+#' Show the messages, warnings and error from capture_conditions()
+#'
+#' @param result Output of `capture_conditions()`.
+#' @param success Optional text to show when there was no error.
+#' @return `TRUE` when there was no error, invisibly.
+#' @keywords internal
+#' @noRd
+report_conditions <- function(result, success = NULL) {
+  if (!is.null(result$error)) {
+    notify(result$error, "error")
+    return(invisible(FALSE))
+  }
+  for (w in unique(result$warnings)) notify(w, "warning")
+  for (m in unique(result$messages)) notify(m, "message")
+  if (!is.null(success)) notify(success, "message", duration = 4)
+  invisible(TRUE)
+}
+
+#' Show a notification
+#'
+#' Line breaks in the text are kept. Errors stay until closed; other
+#' notifications close after `duration` seconds.
+#'
+#' @param text Message text.
+#' @param type `"message"`, `"warning"` or `"error"`.
+#' @param duration Seconds before closing; ignored for errors.
+#' @return `NULL`, invisibly.
+#' @keywords internal
+#' @noRd
+notify <- function(text, type = c("message", "warning", "error"), duration = 10) {
+  type <- match.arg(type)
+  if (is.null(shiny::getDefaultReactiveDomain())) return(invisible(NULL))
+  shiny::showNotification(
+    shiny::div(style = "white-space: pre-line;", paste(text, collapse = "\n")),
+    type = type,
+    duration = if (type == "error") NULL else duration
+  )
+  invisible(NULL)
+}
+
+#' Apply a sapfluxr step to the analysis
+#'
+#' @param project A `reactiveVal` holding the `sapflow` object.
+#' @param fn Name of an exported sapfluxr step, for example `"correct_spacing"`.
+#' @param args Named list of arguments after the object. `NULL` entries are
+#'   dropped so the step uses its defaults.
+#' @param label Progress label shown while the step runs.
+#' @return `TRUE` when the step ran and the object was replaced, `FALSE`
+#'   otherwise, invisibly.
+#' @keywords internal
+#' @noRd
+run_step <- function(project, fn, args = list(), label = NULL) {
+  x <- shiny::isolate(project())
+  if (is.null(x)) {
+    notify("Create the analysis on the Setup page first.", "warning")
+    return(invisible(FALSE))
+  }
+  step_fn <- getExportedValue("sapfluxr", fn)
+  args <- args[!vapply(args, is.null, logical(1))]
+
+  run <- function() do.call(step_fn, c(list(x), args), quote = TRUE)
+  result <- if (is.null(shiny::getDefaultReactiveDomain())) {
+    capture_conditions(run)
+  } else {
+    shiny::withProgress(message = label %||% paste0("Running ", fn, "()"),
+                        value = 0.5, capture_conditions(run))
+  }
+
+  ok <- report_conditions(result)
+  if (ok) project(result$value)
+  invisible(ok)
+}
+
+#' Pipeline status of the analysis, or NULL before it exists
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return The tibble from `sapfluxr::pipeline_status()`, or `NULL`.
+#' @keywords internal
+#' @noRd
+analysis_status <- function(x) {
+  if (is.null(x)) return(NULL)
+  sapfluxr::pipeline_status(x)
+}
+
+#' Status of one step
+#'
+#' @param status Output of `analysis_status()` or `NULL`.
+#' @param step Step name.
+#' @return List with `state` (`"no_analysis"`, `"done"`, `"ready"` or
+#'   `"blocked"`) and `reason`.
+#' @keywords internal
+#' @noRd
+step_state <- function(status, step) {
+  if (is.null(status)) return(list(state = "no_analysis", reason = ""))
+  row <- status[status$step == step, , drop = FALSE]
+  if (nrow(row) == 0) return(list(state = "blocked", reason = "unknown step"))
+  if (row$done) return(list(state = "done", reason = ""))
+  if (row$ready) return(list(state = "ready", reason = ""))
+  list(state = "blocked", reason = row$reason)
+}
+
+#' Velocity methods and sensors present in the analysis
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return List with `methods` and `sensors` (character vectors).
+#' @keywords internal
+#' @noRd
+analysis_methods <- function(x) {
+  v <- if (is.null(x)) NULL else x$velocity
+  if (is.null(v)) return(list(methods = character(), sensors = character()))
+  list(methods = sort(unique(v$method)), sensors = unique(v$sensor_position))
+}
+
+#' Arguments a step was last run with
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @param step Step name.
+#' @return Named list, or `NULL` when the step has not run.
+#' @keywords internal
+#' @noRd
+step_args <- function(x, step) {
+  if (is.null(x)) return(NULL)
+  hits <- Filter(function(e) identical(e$step, step), x$history)
+  if (length(hits) == 0) return(NULL)
+  hits[[length(hits)]]$args
+}
