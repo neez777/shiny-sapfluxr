@@ -38,6 +38,14 @@ test_that("zero-flow candidates are found, chosen and recorded", {
     expect_equal(settings()$crit_velocity_mean_max, 2)
     expect_equal(soil_default(), 90)
 
+    # VPD: low (mean at most 0.2 kPa) and steady (SD at most 0.1 kPa).
+    expect_equal(settings()$crit_vpd_mean_max, 0.2)
+    expect_equal(settings()$crit_vpd_sd_max, 0.1)
+    session$setInputs(crit_vpd_mean_max = 0.2, crit_vpd_sd_max = 0.05)
+    expect_identical(criteria_arg("vpd"), list(vpd = list(sd_max = 0.05)))
+    session$setInputs(crit_vpd_sd_max = 0.1)
+    expect_null(criteria_arg("vpd"))
+
     # Finding candidates records nothing; using them as found records the
     # approach's own call, with settings left alone kept out of it.
     session$setInputs(approach = "stable", sources = "velocity", predawn_mode = "static",
@@ -64,6 +72,19 @@ test_that("zero-flow candidates are found, chosen and recorded", {
     expect_identical(candidates()$args$criteria, list(velocity = list(sd_max = 0.8)))
     expect_equal(candidates()$args$min_segment_days, 3)
 
+    # The table shows the predawn statistics each criterion tests, and says
+    # when it was found and when the settings have moved on since.
+    rows <- zero_flow_candidate_rows(candidates())
+    expect_identical(names(rows), c("Date", "Sap flow mean (cm/hr)", "Sap flow SD (cm/hr)"))
+    expect_equal(nrow(rows), nrow(candidates()$table))
+    expect_true(all(rows[["Sap flow SD (cm/hr)"]] <= 0.8))
+    expect_match(output$candidate_note$html, "Found at")
+    expect_false(grepl("changed since", output$candidate_note$html))
+    expect_no_error(output$nights_table)
+    session$setInputs(crit_velocity_sd_max = 0.9)
+    expect_match(output$candidate_note$html, "changed since")
+    session$setInputs(crit_velocity_sd_max = 0.8)
+
     # Choosing other days records them as dates, with the same window.
     cd <- candidates()
     pick <- rep(FALSE, nrow(cd$table))
@@ -83,6 +104,13 @@ test_that("zero-flow candidates are found, chosen and recorded", {
     session$setInputs(approach = "changepoint", find = 3)
     expect_identical(candidates()$approach, "changepoint")
     expect_true(all(is.na(candidates()$table$vh_value)))
+    expect_identical(names(zero_flow_candidate_rows(candidates())), "Date")
+
+    # Manual dates show their predawn velocity statistics too.
+    session$setInputs(approach = "manual", dates = "2024-11-02\n2024-11-05", find = 4)
+    rows <- zero_flow_candidate_rows(candidates())
+    expect_identical(rows$Date, c("2024-11-02", "2024-11-05"))
+    expect_true(all(is.finite(rows[["Sap flow mean (cm/hr)"]])))
 
     # Hours before dawn need the site's location.
     session$setInputs(approach = "stable", predawn_mode = "dynamic", dawn_window = c(-4, -1))
@@ -122,4 +150,40 @@ test_that("the predawn slider maps to clock hours across midnight", {
   pts <- b$x$data[[which(names == "Zero-flow day")]]
   expect_identical(as.character(unlist(pts$x)), "2024-11-01 04:00:00")
   expect_length(b$x$layout$shapes, 2)
+})
+
+test_that("other sources are drawn on right-hand axes with their zeros aligned", {
+  ranges <- zero_aligned_ranges(list(c(-1, 4), c(0.1, 2), c(-30, 10)))
+  zero_at <- vapply(ranges, function(r) -r[1] / (r[2] - r[1]), 1)
+  expect_equal(zero_at, rep(zero_at[1], 3))
+  expect_true(all(mapply(function(r, v) r[1] <= min(v) && r[2] >= max(v), ranges,
+                         list(c(-1, 4), c(0.1, 2), c(-30, 10)))))
+
+  x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse,
+                         weather = sapfluxr::example_weather, probe = "symmetrical",
+                         wood = "eucalyptus", site = list(tz = "UTC"))
+  dendro <- data.frame(datetime = x$weather$datetime, series = "d1", variable = "dendrometer",
+                       value = 2000 + sin(seq_along(x$weather$datetime) / 20), unit = "um")
+  x$series <- dendro
+  overlays <- zero_flow_overlays(x, c("velocity", "vpd", "dendro", "wind"))
+  expect_identical(vapply(overlays, `[[`, "", "name"),
+                   c("VPD (kPa)", "Dendrometer, change from median (um)"))
+  expect_lt(abs(stats::median(overlays[[2]]$data$value)), 1e-8)
+
+  series <- data.frame(datetime = x$weather$datetime, value = sin(seq_along(x$weather$datetime) / 30))
+  b <- plotly::plotly_build(zero_flow_plotly(series, overlays = overlays))
+  axes <- vapply(b$x$data, function(tr) tr$yaxis %||% "y", "")
+  expect_setequal(unique(axes), c("y", "y2", "y3"))
+  expect_identical(b$x$layout$yaxis2$side, "right")
+  expect_identical(b$x$layout$yaxis3$anchor, "free")
+  expect_true(isTRUE(b$x$layout$yaxis$fixedrange))
+  zero_at <- vapply(c("yaxis", "yaxis2", "yaxis3"), function(a) {
+    r <- b$x$layout[[a]]$range
+    -r[[1]] / (r[[2]] - r[[1]])
+  }, 1)
+  expect_equal(unname(zero_at), rep(zero_at[[1]], 3))
+
+  # With no other sources the velocity axis stays free to zoom.
+  b0 <- plotly::plotly_build(zero_flow_plotly(series))
+  expect_null(b0$x$layout$yaxis$fixedrange)
 })

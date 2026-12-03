@@ -511,11 +511,65 @@ pulse_plotly <- function(
   plotly_config(p, filename)
 }
 
+#' Compute zero-aligned y-axis ranges across multiple series
+#'
+#' Calculates `[lo, hi]` axis limits for each numeric vector in `values_list`
+#' so that zero sits at the same fractional height on every axis, with optional
+#' padding applied to each span.
+#'
+#' @param values_list A list of numeric vectors, with the primary velocity
+#'   series first followed by each overlay series.
+#' @param pad Non-negative numeric padding fraction applied to each axis span
+#'   (default `0.05`).
+#'
+#' @return A list of length `length(values_list)`, where each element is a
+#'   length-2 numeric vector `c(lo, hi)`.
+#' @keywords internal
+#' @noRd
+zero_aligned_ranges <- function(values_list, pad = 0.05) {
+  n <- length(values_list)
+  if (n == 0L) {
+    return(list())
+  }
+
+  mins <- numeric(n)
+  maxs <- numeric(n)
+  fracs <- numeric(n)
+
+  for (j in seq_len(n)) {
+    vals <- values_list[[j]]
+    vals <- vals[is.finite(vals)]
+    if (length(vals) == 0L) {
+      m_j <- 0
+      M_j <- 0
+    } else {
+      m_j <- min(0, min(vals))
+      M_j <- max(0, max(vals))
+    }
+    mins[j] <- m_j
+    maxs[j] <- M_j
+    fracs[j] <- if (M_j == m_j) 0 else -m_j / (M_j - m_j)
+  }
+
+  f <- min(max(fracs), 0.9)
+
+  lapply(seq_len(n), function(j) {
+    upper_span <- maxs[j] / (1 - f)
+    lower_span <- if (f > 0) -mins[j] / f else 0
+    span <- max(upper_span, lower_span)
+    if (!is.finite(span) || span == 0) {
+      span <- 1
+    }
+    c(-f, 1 - f) * span * (1 + pad)
+  })
+}
+
 #' Interactive zero-flow periods plotly chart
 #'
 #' Draws an interactive heat velocity time series overlaid with candidate and
-#' chosen zero-flow days, a horizontal zero reference line, and optional
-#' vertical segment breaks.
+#' chosen zero-flow days, a horizontal zero reference line, optional vertical
+#' segment breaks, and optional secondary-axis overlays whose zero lines align
+#' with the velocity axis.
 #'
 #' @param series A data frame with columns `datetime` (`POSIXct`, with a
 #'   `tzone` attribute) and `value` (numeric heat velocity in cm/hr).
@@ -523,6 +577,11 @@ pulse_plotly <- function(
 #'   `timestamp` (`POSIXct` in the same time zone as `series`), `vh_value`
 #'   (numeric, may contain `NA`), and `chosen` (logical).
 #' @param breaks `NULL` or a `Date` vector of segment break dates.
+#' @param overlays `NULL` or a list of overlay specifications. Each element is
+#'   a list with `name` (character string used for the legend and axis label,
+#'   e.g. `"VPD (kPa)"`), `colour` (hex colour string), and `data` (data frame
+#'   with columns `datetime` (`POSIXct`) and `value` (numeric)). Overlays with
+#'   `NULL`, empty, or non-finite data are dropped.
 #' @param subtitle `NULL` or a single character string shown below the main
 #'   title.
 #' @param source Character string giving the plotly event source name.
@@ -533,7 +592,8 @@ pulse_plotly <- function(
 #'   registered.
 #' @keywords internal
 #' @noRd
-zero_flow_plotly <- function(series, points = NULL, breaks = NULL, subtitle = NULL,
+zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
+                             overlays = NULL, subtitle = NULL,
                              source = "zero_flow", filename = "zero_flow") {
   if (is.null(series) || !is.data.frame(series) || nrow(series) == 0L) {
     p <- plotly::plotly_empty(source = source)
@@ -544,6 +604,23 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL, subtitle = NU
   # Order by timestamp and format wall-clock strings in the POSIXct time zone
   series <- series[order(series$datetime), , drop = FALSE]
   series_x <- format(series$datetime, "%Y-%m-%d %H:%M:%S")
+
+  # Keep only overlays with at least one finite observation, ordered by time
+  valid_overlays <- list()
+  if (!is.null(overlays) && is.list(overlays) && length(overlays) > 0L) {
+    for (ov in overlays) {
+      if (!is.list(ov) || is.null(ov$data) || !is.data.frame(ov$data) ||
+          nrow(ov$data) == 0L) {
+        next
+      }
+      if (!any(is.finite(ov$data$value))) {
+        next
+      }
+      ov$data <- ov$data[order(ov$data$datetime), , drop = FALSE]
+      valid_overlays[[length(valid_overlays) + 1L]] <- ov
+    }
+  }
+  k <- length(valid_overlays)
 
   p <- plotly::plot_ly(source = source)
   p <- plotly::add_trace(
@@ -558,11 +635,13 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL, subtitle = NU
   )
 
   # Overlay chosen and unused candidate zero-flow days
+  pts_y <- numeric(0)
   if (!is.null(points) && is.data.frame(points) && nrow(points) > 0L) {
     keep <- !is.na(points$vh_value) & !is.na(points$timestamp)
     pts <- points[keep, , drop = FALSE]
 
     if (nrow(pts) > 0L) {
+      pts_y <- pts$vh_value
       is_chosen <- !is.na(pts$chosen) & as.logical(pts$chosen)
       chosen_pts <- pts[is_chosen, , drop = FALSE]
       other_pts <- pts[!is_chosen, , drop = FALSE]
@@ -616,13 +695,33 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL, subtitle = NU
     }
   }
 
+  # Add secondary-axis overlay traces using wall-clock timestamps
+  if (k > 0L) {
+    for (i in seq_len(k)) {
+      ov <- valid_overlays[[i]]
+      p <- plotly::add_trace(
+        p,
+        x = format(ov$data$datetime, "%Y-%m-%d %H:%M:%S"),
+        y = ov$data$value,
+        type = "scattergl",
+        mode = "lines",
+        name = ov$name,
+        yaxis = paste0("y", i + 1L),
+        line = list(color = ov$colour, width = 1),
+        hovertemplate = paste0("%{x}<br>%{y:.3g} ", ov$name, "<extra></extra>")
+      )
+    }
+  }
+
+  d <- if (k > 1L) 1 - 0.08 * (k - 1L) else 1
+
   # Reference line at y = 0 and optional vertical segment breaks at midnight
   shapes <- list(
     list(
       type = "line",
       xref = "paper",
       x0 = 0,
-      x1 = 1,
+      x1 = d,
       yref = "y",
       y0 = 0,
       y1 = 0,
@@ -656,9 +755,48 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL, subtitle = NU
     title_text <- paste0(title_text, "<br><sup>", subtitle[1L], "</sup>")
   }
 
+  xaxis_spec <- list(
+    type = "date",
+    title = "",
+    showgrid = FALSE,
+    zeroline = FALSE,
+    showline = TRUE,
+    linecolor = "black",
+    ticks = "outside"
+  )
+  if (k > 1L) {
+    xaxis_spec$domain <- c(0, d)
+  }
+
+  yaxis_spec <- list(
+    title = "Heat velocity (cm/hr)",
+    showgrid = FALSE,
+    zeroline = FALSE,
+    showline = TRUE,
+    linecolor = "black",
+    ticks = "outside"
+  )
+
+  ranges <- NULL
+  if (k > 0L) {
+    values_list <- c(
+      list(c(series$value, pts_y)),
+      lapply(valid_overlays, function(ov) ov$data$value)
+    )
+    ranges <- zero_aligned_ranges(values_list)
+    yaxis_spec$range <- ranges[[1L]]
+    yaxis_spec$fixedrange <- TRUE
+  }
+
+  margin_spec <- if (k > 0L) {
+    list(t = 70, r = 60 + 50 * k)
+  } else {
+    list(t = 70)
+  }
+
   # Style layout to match ggplot2::theme_classic()
-  p <- plotly::layout(
-    p,
+  layout_args <- list(
+    p = p,
     title = list(
       text = title_text,
       x = 0,
@@ -666,23 +804,8 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL, subtitle = NU
     ),
     paper_bgcolor = "white",
     plot_bgcolor = "white",
-    xaxis = list(
-      type = "date",
-      title = "",
-      showgrid = FALSE,
-      zeroline = FALSE,
-      showline = TRUE,
-      linecolor = "black",
-      ticks = "outside"
-    ),
-    yaxis = list(
-      title = "Heat velocity (cm/hr)",
-      showgrid = FALSE,
-      zeroline = FALSE,
-      showline = TRUE,
-      linecolor = "black",
-      ticks = "outside"
-    ),
+    xaxis = xaxis_spec,
+    yaxis = yaxis_spec,
     legend = list(
       orientation = "h",
       x = 0,
@@ -690,10 +813,39 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL, subtitle = NU
     ),
     hovermode = "closest",
     dragmode = "zoom",
-    margin = list(t = 70),
+    margin = margin_spec,
     # Keep the zoom when the plot is redrawn after a day is chosen.
     uirevision = "zero_flow"
   )
+
+  # Configure each right-hand overlay axis with aligned zero and fixed y-range
+  if (k > 0L) {
+    for (i in seq_len(k)) {
+      ov <- valid_overlays[[i]]
+      ov_axis <- list(
+        overlaying = "y",
+        side = "right",
+        title = list(text = ov$name, font = list(color = ov$colour)),
+        tickfont = list(color = ov$colour),
+        range = ranges[[i + 1L]],
+        fixedrange = TRUE,
+        showgrid = FALSE,
+        zeroline = FALSE,
+        showline = TRUE,
+        linecolor = ov$colour,
+        ticks = "outside"
+      )
+      if (i == 1L) {
+        ov_axis$anchor <- "x"
+      } else {
+        ov_axis$anchor <- "free"
+        ov_axis$position <- d + 0.08 * (i - 1L)
+      }
+      layout_args[[paste0("yaxis", i + 1L)]] <- ov_axis
+    }
+  }
+
+  p <- do.call(plotly::layout, layout_args)
 
   # Assign shapes directly because plotly::layout() can drop them
   if (length(shapes) > 0L) {

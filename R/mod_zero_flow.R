@@ -86,7 +86,7 @@ mod_zero_flow_ui <- function(id) {
             shiny::fluidRow(
               shiny::column(6, setting_numeric(
                 ns("crit_vpd_mean_max"), "Mean at most (kPa)",
-                "The predawn mean vapour pressure deficit must be at or below this: no evaporative demand.",
+                "The predawn mean vapour pressure deficit must be at or below this: low evaporative demand.",
                 min = 0, step = 0.05
               )),
               shiny::column(6, setting_numeric(
@@ -253,8 +253,10 @@ mod_zero_flow_ui <- function(id) {
         solidHeader = TRUE,
         plotly::plotlyOutput(ns("zero_flow_plot"), height = "460px"),
         help_text(
-          "Drag to zoom and double-click to zoom out. Click a candidate day's",
-          "point to use it or leave it out."
+          "Drag to zoom and double-click to zoom out. Sources ticked on the left",
+          "are drawn on the right-hand axes with their zeros level with the",
+          "velocity's zero; while they are shown, zooming is in time only. Click",
+          "a candidate day's point to use it or leave it out."
         )
       ),
       shinydashboard::box(
@@ -492,6 +494,15 @@ mod_zero_flow_server <- function(id, project, status) {
       if (length(out) == 0L) NULL else out
     }
 
+    # The inputs a search depends on, to tell when its results are out of date.
+    search_ids <- c("approach", "sources", "predawn_mode", "static_window", "dawn_window",
+                    "min_n_points", "min_segment_days", "limit_anchors", "max_anchors",
+                    "penalty", "dates", "cut_time", "settle_hours", "crit_soil_percentile",
+                    names(criteria_ids))
+    search_inputs <- shiny::reactive({
+      lapply(stats::setNames(nm = search_ids), function(id) input[[id]])
+    })
+
     # Candidate days from the last search, and which of them are chosen.
     candidates <- shiny::reactiveVal(NULL)
     chosen <- shiny::reactiveVal(logical())
@@ -521,8 +532,10 @@ mod_zero_flow_server <- function(id, project, status) {
       if (!report_conditions(result)) return()
       cd <- result$value
       cd$key <- shiny::isolate(velocity_key())
+      cd$inputs <- shiny::isolate(search_inputs())
       chosen(cd$table$chosen)
       candidates(cd)
+      notify(sprintf("Found %d candidate day(s).", nrow(cd$table)), "message", duration = 4)
     })
 
     output$candidate_note <- shiny::renderUI({
@@ -534,32 +547,33 @@ mod_zero_flow_server <- function(id, project, status) {
       text <- switch(
         cd$approach,
         stable = sprintf(
-          "%d night(s) passed every test. Those ticked are the ones the approach picks (spaced at least the fewest days apart); tick or untick rows, or click points on the plot.",
+          "%d night(s) passed every test; the values are each source's predawn statistics. Highlighted rows are the ones the approach picks (spaced at least the fewest days apart); click rows, or points on the plot, to choose. \"Nights judged\" below shows every night, with the values that failed shaded.",
           n
         ),
         changepoint = sprintf(
           "%d changepoint(s) found. They are segment breaks, not zero-flow days, and are used as found.",
           n
         ),
-        manual = "The dates you gave, with the lowest predawn velocity on each. Untick any to leave out.",
+        manual = "The dates you gave, with their predawn velocity. Untick any to leave out.",
         cut_stem = "The offset after the cut.",
         ""
       )
-      help_text(text)
+      found <- sprintf("Found at %s. ", format(cd$found_at %||% Sys.time(), "%H:%M:%S"))
+      stale <- !is.null(cd$inputs) && !identical(cd$inputs, search_inputs())
+      shiny::tagList(
+        if (stale) zero_flow_status(paste(
+          "The settings have changed since these were found: press",
+          "\"Find candidate days\" again to update them."
+        ), warning = TRUE),
+        help_text(paste0(found, text))
+      )
     })
 
     output$candidates_table <- DT::renderDT({
       cd <- candidates()
       shiny::validate(shiny::need(!is.null(cd) && nrow(cd$table) > 0L,
                                   "No candidate days yet."))
-      tab <- cd$table
-      shown <- data.frame(
-        Date = format(tab$date, "%Y-%m-%d"),
-        `Lowest velocity at` = ifelse(is.na(tab$timestamp), "",
-                                      format(tab$timestamp, "%H:%M")),
-        `Velocity (cm/hr)` = round(tab$vh_value, 3),
-        check.names = FALSE
-      )
+      shown <- zero_flow_candidate_rows(cd)
       DT::datatable(
         shown, rownames = FALSE,
         selection = list(
@@ -639,11 +653,15 @@ mod_zero_flow_server <- function(id, project, status) {
         points$chosen <- rep(TRUE, nrow(points))
         breaks <- x$zero_flow$breaks
       }
+      overlays <- if (identical(input$approach, "stable")) zero_flow_overlays(x, input$sources)
       plot_drawn(TRUE)
       zero_flow_plotly(
-        ref$series, points = points, breaks = breaks,
-        subtitle = sprintf("%s %s velocity; zero-flow days (points) and segment breaks (dashed)",
-                           ref$method, ref$sensor_position),
+        ref$series, points = points, breaks = breaks, overlays = overlays,
+        subtitle = paste0(
+          sprintf("%s %s velocity; zero-flow days (points) and segment breaks (dashed)",
+                  ref$method, ref$sensor_position),
+          if (length(overlays) > 0L) "; other sources on the right, zeros aligned"
+        ),
         source = plot_source,
         filename = paste0(x$tree$tree_id %||% "tree", "_zero_flow")
       )
@@ -672,17 +690,22 @@ mod_zero_flow_server <- function(id, project, status) {
 
     output$nights_table <- DT::renderDT({
       cd <- candidates()
-      daily <- if (!is.null(cd) && identical(cd$approach, "stable")) cd$daily else {
+      run <- if (!is.null(cd) && identical(cd$approach, "stable")) {
+        list(daily = cd$daily, columns = cd$columns)
+      } else {
         x <- project()
         runs <- if (!is.null(x) && !is.null(x$zero_flow)) x$zero_flow$runs else list()
         stable <- Filter(function(r) identical(r$approach, "stable"), runs)
-        if (length(stable) > 0L) stable[[length(stable)]]$daily
+        if (length(stable) > 0L) {
+          last <- stable[[length(stable)]]
+          list(daily = last$daily, columns = zero_flow_columns(last$parameters))
+        }
       }
       shiny::validate(shiny::need(
-        !is.null(daily) && nrow(daily) > 0L,
+        !is.null(run) && !is.null(run$daily) && nrow(run$daily) > 0L,
         "Find stable-night candidates to see how each night was judged."
       ))
-      app_table(as.data.frame(daily, stringsAsFactors = FALSE))
+      zero_flow_nights_datatable(run$daily, run$columns)
     })
   })
 }
@@ -734,8 +757,163 @@ find_zero_flow_candidates <- function(x, args) {
   } else {
     rep(TRUE, nrow(table))
   }
-  list(approach = args$approach, args = args, table = table,
-       daily = if (identical(args$approach, "stable")) run$daily)
+  daily <- NULL
+  columns <- NULL
+  if (identical(args$approach, "stable")) {
+    daily <- run$daily
+    columns <- zero_flow_columns(run$parameters)
+  } else if (identical(args$approach, "manual") && nrow(table) > 0L) {
+    # The predawn velocity statistics of the chosen dates, judged the same
+    # way as stable nights but with no limits.
+    daily <- zero_flow_velocity_stats(x, args)
+    columns <- list(velocity = c("mean", "sd"))
+  }
+  list(approach = args$approach, args = args, table = table, daily = daily,
+       columns = columns, found_at = Sys.time())
+}
+
+#' Every night judged, with the values that failed shaded
+#'
+#' @param daily A stable run's per-night table.
+#' @param columns Named list from `zero_flow_columns()`.
+#' @return A `DT` datatable: the statistics, readings in the window and
+#'   whether the night passed; a source's values are shaded on nights it
+#'   failed.
+#' @keywords internal
+#' @noRd
+zero_flow_nights_datatable <- function(daily, columns) {
+  shown <- zero_flow_stat_table(daily, columns)
+  source_of <- attr(shown, "source")
+  attr(shown, "source") <- NULL
+  first <- names(columns)[1]
+  n_col <- paste0(first, "_n_points")
+  if (n_col %in% names(daily)) shown[["Readings in window"]] <- daily[[n_col]]
+  shown$Passed <- ifelse(is.na(daily$pass_all), "Not judged",
+                         ifelse(daily$pass_all, "Yes", "No"))
+  sources <- unique(source_of)
+  for (source in sources) {
+    pass <- daily[[paste0(source, "_pass")]]
+    shown[[paste0(".failed_", source)]] <- ifelse(pass %in% FALSE, "yes", "no")
+  }
+  hidden <- which(startsWith(names(shown), ".failed_")) - 1L
+  dt <- DT::datatable(
+    shown, rownames = FALSE, selection = "none",
+    options = list(pageLength = 10, scrollX = TRUE, dom = "tip",
+                   columnDefs = list(list(visible = FALSE, targets = hidden)))
+  )
+  for (source in sources) {
+    dt <- DT::formatStyle(
+      dt, names(source_of)[source_of == source],
+      valueColumns = paste0(".failed_", source),
+      backgroundColor = DT::styleEqual("yes", "#F8D7DA")
+    )
+  }
+  DT::formatStyle(dt, "Passed", fontWeight = DT::styleEqual("Yes", "bold"))
+}
+
+#' The candidate days as shown in the table
+#'
+#' Stable nights and manual dates show the predawn statistics the criteria
+#' test; a cut-stem offset shows its value; changepoints show the date.
+#'
+#' @param cd Candidates from `find_zero_flow_candidates()`.
+#' @return Data frame, one row per candidate.
+#' @keywords internal
+#' @noRd
+zero_flow_candidate_rows <- function(cd) {
+  tab <- cd$table
+  if (!is.null(cd$daily) && length(cd$columns) > 0L) {
+    out <- zero_flow_stat_table(cd$daily, cd$columns, tab$date)
+    attr(out, "source") <- NULL
+    return(out)
+  }
+  out <- data.frame(Date = format(tab$date, "%Y-%m-%d"), check.names = FALSE)
+  if (identical(cd$approach, "cut_stem")) out[["Offset (cm/hr)"]] <- signif(tab$vh_value, 3)
+  out
+}
+
+#' Predawn velocity statistics for every night, with no limits applied
+#'
+#' @param x A `sapflow` object.
+#' @param args The `find_zero_flow()` arguments (only the predawn window,
+#'   mode and fewest points are used).
+#' @return The per-night table of a stable run, or `NULL` if it fails.
+#' @keywords internal
+#' @noRd
+zero_flow_velocity_stats <- function(x, args) {
+  keep <- c("predawn_window", "predawn_mode", "min_n_points")
+  call_args <- c(
+    list(x, approach = "stable", sources = "velocity", min_segment_days = 1,
+         criteria = list(velocity = c(mean_max = Inf))),
+    args[intersect(keep, names(args))]
+  )
+  y <- tryCatch(
+    suppressWarnings(do.call(sapfluxr::find_zero_flow, call_args, quote = TRUE)),
+    error = function(e) NULL
+  )
+  if (is.null(y)) return(NULL)
+  y$zero_flow$runs[[length(y$zero_flow$runs)]]$daily
+}
+
+#' The statistics each source's criteria test
+#'
+#' @param parameters A stable run's `parameters` (`sources`, `criteria`).
+#' @return Named list: source to the statistics its criteria use, for
+#'   example `list(velocity = c("mean", "sd"))`.
+#' @keywords internal
+#' @noRd
+zero_flow_columns <- function(parameters) {
+  sources <- parameters$sources %||% names(parameters$criteria)
+  out <- lapply(stats::setNames(nm = sources), function(source) {
+    unique(sub("_(max|min)$", "", names(parameters$criteria[[source]])))
+  })
+  Filter(length, out)
+}
+
+#' Per-night statistics laid out for reading
+#'
+#' One column per statistic a source's criteria test, with plain headings
+#' and units: for example "Sap flow mean (cm/hr)". Rates are shown as
+#' sizes, and the dendrometer's relative rate as a percentage.
+#'
+#' @param daily A stable run's per-night table.
+#' @param columns Named list from `zero_flow_columns()`.
+#' @param dates Optional dates to show, in this order.
+#' @return Data frame with `Date` and the statistics; attribute `source`
+#'   names the source of each statistic column.
+#' @keywords internal
+#' @noRd
+zero_flow_stat_table <- function(daily, columns, dates = NULL) {
+  if (!is.null(dates)) daily <- daily[match(dates, daily$date), , drop = FALSE]
+  out <- data.frame(Date = if (is.null(dates)) format(daily$date) else format(dates),
+                    check.names = FALSE)
+  source_of <- character()
+  labels <- c(velocity = "Sap flow", vpd = "VPD", dendro = "Dendrometer",
+              soil = "Soil moisture", wind = "Wind")
+  units <- c(velocity = "cm/hr", vpd = "kPa", wind = "m/s")
+  stat_labels <- c(mean = "mean", sd = "SD", max = "highest", min = "lowest",
+                   range = "range", slope = "rate", slope_rel = "rate")
+  for (source in names(columns)) {
+    for (stat in columns[[source]]) {
+      col <- paste0(source, "_", stat)
+      if (!col %in% names(daily)) next
+      value <- daily[[col]]
+      unit <- if (source %in% names(units)) units[[source]] else NA_character_
+      if (stat %in% c("slope", "slope_rel")) value <- abs(value)
+      if (identical(stat, "slope_rel")) {
+        value <- value * 100
+        unit <- "% of daily swing per hour"
+      } else if (identical(stat, "slope") && !is.na(unit)) {
+        unit <- paste0(unit, " per hour")
+      }
+      heading <- paste(labels[[source]] %||% source, stat_labels[[stat]] %||% stat)
+      if (!is.na(unit)) heading <- paste0(heading, " (", unit, ")")
+      out[[heading]] <- signif(value, 3)
+      source_of[[heading]] <- source
+    }
+  }
+  attr(out, "source") <- source_of
+  out
 }
 
 #' The candidate a click on the zero-flow plot points at
@@ -784,6 +962,66 @@ zero_flow_reference <- function(x) {
   col <- if ("vh_raw_cm_hr" %in% names(v)) "vh_raw_cm_hr" else "vh_cm_hr"
   list(method = method, sensor_position = sensor,
        series = data.frame(datetime = v$datetime[rows], value = v[[col]][rows]))
+}
+
+#' The chosen sources other than sap flow, as plot overlays
+#'
+#' VPD and wind come from the weather data; soil moisture and the
+#' dendrometer from the first matching logger series (as `find_zero_flow()`
+#' uses). The dendrometer is drawn as its change from its median, so its
+#' large, arbitrary offset does not hide the daily swing. Sources with no
+#' data are left out.
+#'
+#' @param x A `sapflow` object.
+#' @param sources Chosen source names.
+#' @return List of overlays (`name`, `colour`, `data` with `datetime` and
+#'   `value`), in the order of `sources`.
+#' @keywords internal
+#' @noRd
+zero_flow_overlays <- function(x, sources) {
+  weather <- function(column) {
+    w <- x$weather
+    if (!is.data.frame(w) || !column %in% names(w)) return(NULL)
+    data.frame(datetime = w$datetime, value = w[[column]])
+  }
+  series <- function(variable) {
+    s <- x$series
+    if (!is.data.frame(s) || !"variable" %in% names(s)) return(NULL)
+    s <- s[s$variable == variable, , drop = FALSE]
+    if (nrow(s) == 0L) return(NULL)
+    s <- s[s$series == unique(s$series)[1], , drop = FALSE]
+    out <- data.frame(datetime = s$datetime, value = s$value)
+    attr(out, "unit") <- if ("unit" %in% names(s)) unique(stats::na.omit(s$unit))[1]
+    out
+  }
+  unit_label <- function(d, fallback) {
+    u <- attr(d, "unit")
+    if (is.null(u) || length(u) == 0L || is.na(u) || !nzchar(u)) fallback else u
+  }
+  out <- list()
+  for (source in setdiff(sources, "velocity")) {
+    item <- switch(
+      source,
+      vpd = list(name = "VPD (kPa)", colour = "#0072B2", data = weather("vpd_kpa")),
+      wind = list(name = "Wind (m/s)", colour = "#CC79A7", data = weather("wind_speed_m_s")),
+      soil = {
+        d <- series("soil_moisture")
+        list(name = paste0("Soil moisture (", unit_label(d, "units"), ")"),
+             colour = "#E69F00", data = d)
+      },
+      dendro = {
+        d <- series("dendrometer")
+        if (!is.null(d)) d$value <- d$value - stats::median(d$value, na.rm = TRUE)
+        list(name = paste0("Dendrometer, change from median (", unit_label(d, "units"), ")"),
+             colour = "#009E73", data = d)
+      },
+      NULL
+    )
+    if (!is.null(item) && !is.null(item$data) && any(is.finite(item$data$value))) {
+      out[[length(out) + 1L]] <- item
+    }
+  }
+  out
 }
 
 #' A short fingerprint of the calculated velocities
