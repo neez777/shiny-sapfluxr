@@ -107,7 +107,7 @@ mod_calibration_ui <- function(id) {
           title = "Calibration",
           status = "info",
           solidHeader = TRUE,
-          shiny::plotOutput(ns("plot"), height = "480px")
+          plotly::plotlyOutput(ns("plot"), height = "480px")
         )
       )
     )
@@ -202,7 +202,7 @@ mod_calibration_server <- function(id, project, status) {
       app_table(fits[, keep, drop = FALSE])
     })
 
-    output$plot <- shiny::renderPlot({
+    output$plot <- plotly::renderPlotly({
       x <- project()
       shiny::req(x)
       shiny::validate(
@@ -211,10 +211,11 @@ mod_calibration_server <- function(id, project, status) {
           "Run calibration to see the calibration plot."
         )
       )
-      tryCatch(
-        sapfluxr::plot_calibration(x),
+      d <- tryCatch(
+        sapfluxr::plot_data(x, "calibration"),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
+      calibration_plotly(d, attr(d, "fits"))
     })
   })
 }

@@ -246,6 +246,7 @@ mod_explore_server <- function(id, project) {
       }
     })
 
+    time_zoom <- follow_time_zoom(session, ns("velocity_plot"))
     output$plot <- plotly::renderPlotly({
       x <- project()
       shiny::validate(
@@ -378,7 +379,9 @@ mod_explore_server <- function(id, project) {
         xaxis = list(title = "", type = "date"),
         yaxis = list(title = y_title),
         legend = list(orientation = "h", x = 0, y = -0.15),
-        hovermode = "closest"
+        hovermode = "closest",
+        # Keep the y zoom when the plot is redrawn.
+        uirevision = "explore"
       )
       if (has_vpd) {
         layout_args$yaxis2 <- list(
@@ -390,6 +393,7 @@ mod_explore_server <- function(id, project) {
 
       p <- do.call(plotly::layout, layout_args)
       plot_drawn(TRUE)
+      p <- apply_time_zoom(p, time_zoom$range())
       plotly::event_register(p, "plotly_click")
     })
 

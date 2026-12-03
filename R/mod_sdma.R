@@ -57,7 +57,7 @@ mod_sdma_ui <- function(id) {
           title = "Velocity",
           status = "info",
           solidHeader = TRUE,
-          shiny::plotOutput(ns("plot"), height = "420px")
+          plotly::plotlyOutput(ns("plot"), height = "500px")
         ),
         shinydashboard::box(
           width = NULL,
@@ -133,20 +133,13 @@ mod_sdma_server <- function(id, project, status) {
       run_step(project, "apply_sdma", args, label = "sDMA")
     })
 
-    output$plot <- shiny::renderPlot({
-      x <- project()
-      shiny::req(x)
-      vel <- x$velocity
+    time_zoom <- follow_time_zoom(session, session$ns("plot"))
+    output$plot <- plotly::renderPlotly({
+      d <- sdma_plot_series(project())
       shiny::validate(
-        shiny::need(
-          !is.null(vel) && ("vh_sdma_cm_hr" %in% names(vel) || "sdma_source" %in% names(vel)),
-          "Apply sDMA to see the combined velocity plot."
-        )
+        shiny::need(!is.null(d), "Apply sDMA to see the combined velocity plot.")
       )
-      tryCatch(
-        sapfluxr::plot_velocity(x, column = "vh_cm_hr", methods = "HRM"),
-        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
-      )
+      apply_time_zoom(sdma_plotly(d, source = session$ns("plot")), time_zoom$range())
     })
 
     output$method_counts <- DT::renderDT({

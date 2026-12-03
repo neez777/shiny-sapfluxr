@@ -69,7 +69,7 @@ mod_spacing_ui <- function(id) {
         title = "Corrections",
         status = "info",
         solidHeader = TRUE,
-        shiny::plotOutput(ns("plot"), height = "420px")
+        plotly::plotlyOutput(ns("plot"), height = "500px")
       ),
       shinydashboard::box(
         width = NULL,
@@ -113,7 +113,8 @@ mod_spacing_server <- function(id, project, status) {
       run_step(project, "correct_spacing", args, label = "Spacing correction")
     })
 
-    output$plot <- shiny::renderPlot({
+    time_zoom <- follow_time_zoom(session, session$ns("plot"))
+    output$plot <- plotly::renderPlotly({
       x <- project()
       shiny::req(x)
       vel <- x$velocity
@@ -123,10 +124,24 @@ mod_spacing_server <- function(id, project, status) {
           "Run spacing correction to see the corrections plot."
         )
       )
-      tryCatch(
-        sapfluxr::plot_corrections(x, method = "HRM"),
+      d <- tryCatch(
+        sapfluxr::plot_data(x, "corrections", method = "HRM"),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
+      marks <- zero_flow_marks(x)
+      p <- corrections_plotly(
+        d,
+        focus = "Spacing corrected",
+        marks = marks,
+        subtitle = paste0(
+          "HRM heat velocity before and after spacing correction",
+          if (length(marks) > 0L) "; dotted lines mark the zero-flow days" else ""
+        ),
+        source = session$ns("plot"),
+        filename = "spacing_correction",
+        uirevision = "spacing"
+      )
+      apply_time_zoom(p, time_zoom$range())
     })
 
     output$offsets <- DT::renderDT({
@@ -205,4 +220,21 @@ mod_spacing_server <- function(id, project, status) {
       app_table(dist_tbl)
     })
   })
+}
+
+#' Times to mark on the corrections plot
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return The zero-flow anchor times (`POSIXct`) where there are any, else the
+#'   segment breaks (`Date`), else `NULL`.
+#' @keywords internal
+#' @noRd
+zero_flow_marks <- function(x) {
+  zf <- if (!is.null(x)) x$zero_flow else NULL
+  if (is.null(zf)) return(NULL)
+  ts <- if (is.data.frame(zf$anchors)) zf$anchors$timestamp else NULL
+  ts <- ts[!is.na(ts)]
+  if (length(ts) > 0L) return(sort(ts))
+  br <- zf$breaks[!is.na(zf$breaks)]
+  if (length(br) > 0L) sort(br) else NULL
 }

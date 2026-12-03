@@ -231,7 +231,9 @@ velocity_plotly <- function(
     legend = list(orientation = "h", x = 0, y = -0.15),
     hovermode = "closest",
     dragmode = "zoom",
-    margin = list(t = 30)
+    margin = list(t = 30),
+    # Keep the y zoom when the plot is redrawn.
+    uirevision = "velocity"
   )
   if (length(shapes) > 0L) layout_args$shapes <- shapes
   if (length(annotations) > 0L) layout_args$annotations <- annotations
@@ -853,4 +855,35 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
   }
 
   plotly::event_register(plotly_config(p, filename), "plotly_click")
+}
+
+#' Know when a plotly output is drawn and on screen
+#'
+#' Proxy updates (`plotly::plotlyProxyInvoke()`) sent before the browser has
+#' drawn the plot, or while its page is hidden, raise plotly errors in the
+#' browser. The browser reports each finished drawing (`plotly_afterplot`), so
+#' updates can wait for it.
+#'
+#' @param session Module session.
+#' @param output_id The plot's output id, without the module namespace.
+#' @param source The plot's plotly event source; the plot must register
+#'   `"plotly_afterplot"`.
+#' @return A list with `redrawing()`, to call at the start of the render
+#'   function, and `ready()`, a reactive check that is `TRUE` once the plot is
+#'   drawn and its page is shown. Read `ready()` in the observer that sends the
+#'   update, so it runs again when the plot becomes ready.
+#' @keywords internal
+#' @noRd
+plotly_ready <- function(session, output_id, source) {
+  drawn <- shiny::reactiveVal(FALSE)
+  hidden_key <- paste0("output_", session$ns(output_id), "_hidden")
+  shiny::observeEvent(
+    suppressWarnings(plotly::event_data("plotly_afterplot", source = source)),
+    drawn(TRUE),
+    ignoreInit = TRUE
+  )
+  list(
+    redrawing = function() drawn(FALSE),
+    ready = function() drawn() && isFALSE(session$clientData[[hidden_key]])
+  )
 }

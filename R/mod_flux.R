@@ -151,7 +151,7 @@ mod_flux_ui <- function(id) {
           ),
           selected = "daily"
         ),
-        shiny::plotOutput(ns("plot"), height = "420px")
+        plotly::plotlyOutput(ns("plot"), height = "460px")
       ),
       shinydashboard::box(
         width = NULL,
@@ -283,7 +283,8 @@ mod_flux_server <- function(id, project, status) {
       run_step(project, "aggregate_flux", args, label = "Aggregation")
     })
 
-    output$plot <- shiny::renderPlot({
+    time_zoom <- follow_time_zoom(session, session$ns("plot"))
+    output$plot <- plotly::renderPlotly({
       x <- project()
       shiny::req(x)
       level <- input$plot_level
@@ -301,10 +302,12 @@ mod_flux_server <- function(id, project, status) {
           paste0("Run the flux steps to see ", level_label, ".")
         )
       )
-      tryCatch(
-        sapfluxr::plot_flux(x, level = level),
+      d <- tryCatch(
+        sapfluxr::plot_data(x, "flux", level = level),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
+      p <- flux_plotly(d, level = level, source = session$ns("plot"))
+      apply_time_zoom(p, time_zoom$range())
     })
 
     output$daily_table <- DT::renderDT({

@@ -67,7 +67,7 @@ mod_wound_ui <- function(id) {
         title = "Corrections",
         status = "info",
         solidHeader = TRUE,
-        shiny::plotOutput(ns("plot"), height = "420px")
+        plotly::plotlyOutput(ns("plot"), height = "500px")
       ),
       shinydashboard::box(
         width = NULL,
@@ -153,7 +153,8 @@ mod_wound_server <- function(id, project, status) {
       run_step(project, "correct_wound", args, label = "Wound correction")
     })
 
-    output$plot <- shiny::renderPlot({
+    time_zoom <- follow_time_zoom(session, session$ns("plot"))
+    output$plot <- plotly::renderPlotly({
       x <- project()
       shiny::req(x)
       vel <- x$velocity
@@ -163,10 +164,19 @@ mod_wound_server <- function(id, project, status) {
           "Run wound correction to see the corrections plot."
         )
       )
-      tryCatch(
-        sapfluxr::plot_corrections(x, method = "HRM"),
+      d <- tryCatch(
+        sapfluxr::plot_data(x, "corrections", method = "HRM"),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
+      p <- corrections_plotly(
+        d,
+        focus = "Wound corrected",
+        subtitle = "HRM heat velocity before and after wound correction",
+        source = session$ns("plot"),
+        filename = "wound_correction",
+        uirevision = "wound"
+      )
+      apply_time_zoom(p, time_zoom$range())
     })
 
     output$summary <- DT::renderDT({

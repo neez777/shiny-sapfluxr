@@ -653,6 +653,7 @@ mod_zero_flow_server <- function(id, project, status) {
       run_step(project, "find_zero_flow", args, label = "Zero-flow days")
     })
 
+    time_zoom <- follow_time_zoom(session, plot_source)
     output$zero_flow_plot <- plotly::renderPlotly({
       x <- project()
       shiny::req(x)
@@ -673,7 +674,7 @@ mod_zero_flow_server <- function(id, project, status) {
       }
       overlays <- if (identical(input$approach, "stable")) zero_flow_overlays(x, input$sources)
       plot_drawn(TRUE)
-      zero_flow_plotly(
+      p <- zero_flow_plotly(
         ref$series, points = points, breaks = breaks, overlays = overlays,
         subtitle = paste0(
           sprintf("%s %s velocity; zero-flow days (points) and segment breaks (dashed)",
@@ -683,6 +684,7 @@ mod_zero_flow_server <- function(id, project, status) {
         source = plot_source,
         filename = paste0(x$tree$tree_id %||% "tree", "_zero_flow")
       )
+      apply_time_zoom(p, time_zoom$range())
     })
 
     output$breaks_text <- shiny::renderUI({

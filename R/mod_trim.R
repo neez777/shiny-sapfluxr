@@ -178,6 +178,7 @@ mod_trim_ui <- function(id) {
 mod_trim_server <- function(id, sources, site) {
   shiny::moduleServer(id, function(input, output, session) {
     src <- session$ns("timeline")
+    timeline_ready <- plotly_ready(session, "timeline", src)
     period <- shiny::reactiveVal(NULL)
     days <- shiny::reactiveVal(NULL)
 
@@ -357,6 +358,7 @@ mod_trim_server <- function(id, sources, site) {
     })
 
     output$timeline <- plotly::renderPlotly({
+      timeline_ready$redrawing()
       s <- segments()
       seg <- s$seg
       ext <- extent()
@@ -397,19 +399,22 @@ mod_trim_server <- function(id, sources, site) {
       )
       p <- plotly::config(p, displaylogo = FALSE,
                           modeBarButtonsToRemove = c("lasso2d", "autoScale2d", "toggleSpikelines"))
+      p <- plotly::event_register(p, "plotly_afterplot")
       plotly::event_register(p, "plotly_brushed")
     })
 
-    # Update the green selection band without redrawing or resetting the zoom.
-    shiny::observeEvent(period(), {
-      if (length(loaded()) == 0L) return()
+    # Update the green selection band without redrawing or resetting the zoom,
+    # once the browser has drawn the timeline and its page is shown.
+    shiny::observe({
+      rng <- period()
+      shiny::req(length(loaded()) > 0L, timeline_ready$ready())
       plotly::plotlyProxy("timeline", session) |>
-        plotly::plotlyProxyInvoke("relayout", list(shapes = selection_shape(period())))
-    }, ignoreNULL = FALSE, ignoreInit = TRUE)
+        plotly::plotlyProxyInvoke("relayout", list(shapes = selection_shape(rng)))
+    })
 
     shiny::observeEvent(input$zoom_selection, {
       rng <- period()
-      shiny::req(rng)
+      shiny::req(rng, timeline_ready$ready())
       pad <- max(2, round(as.numeric(rng[2] - rng[1]) * 0.05))
       plotly::plotlyProxy("timeline", session) |>
         plotly::plotlyProxyInvoke("relayout", list(
@@ -418,6 +423,7 @@ mod_trim_server <- function(id, sources, site) {
     })
 
     shiny::observeEvent(input$zoom_all, {
+      shiny::req(timeline_ready$ready())
       ext <- extent()
       plotly::plotlyProxy("timeline", session) |>
         plotly::plotlyProxyInvoke("relayout", list(

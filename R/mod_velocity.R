@@ -485,7 +485,10 @@ mod_velocity_server <- function(id, project, status) {
 
     # plotly warns if click events are read before the plot has been drawn.
     plot_drawn <- shiny::reactiveVal(FALSE)
+    time_zoom <- follow_time_zoom(session, session$ns("velocity"))
+    velocity_ready <- plotly_ready(session, "velocity_plot", session$ns("velocity"))
     output$velocity_plot <- plotly::renderPlotly({
+      velocity_ready$redrawing()
       d <- plotted()
       p <- velocity_plotly(
         d, layout = input$plot_layout %||% "together", source = session$ns("velocity"),
@@ -493,7 +496,8 @@ mod_velocity_server <- function(id, project, status) {
         filename = paste0(project()$tree$tree_id %||% "tree", "_velocity")
       )
       plot_drawn(TRUE)
-      p
+      p <- apply_time_zoom(p, time_zoom$range())
+      plotly::event_register(p, "plotly_afterplot")
     })
 
     output$download_velocity <- shiny::downloadHandler(
@@ -571,10 +575,11 @@ mod_velocity_server <- function(id, project, status) {
       }
     })
 
-    # Mark the selected pulse on the velocity plot without redrawing it.
+    # Mark the selected pulse on the velocity plot without redrawing it, once
+    # the browser has drawn the plot and its page is shown.
     shiny::observe({
       tm <- selected_time()
-      shiny::req(plot_drawn())
+      shiny::req(velocity_ready$ready())
       plotly::plotlyProxy("velocity_plot", session) |>
         plotly::plotlyProxyInvoke("relayout", list(shapes = pulse_line_shapes(tm)))
     })
