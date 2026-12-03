@@ -249,7 +249,7 @@ mod_explore_server <- function(id, project) {
     output$plot <- plotly::renderPlotly({
       x <- project()
       shiny::validate(
-        shiny::need(!is.null(x), "Create the analysis on the Setup page first.")
+        shiny::need(!is.null(x), "Load the heat pulse data and choose the probe first.")
       )
 
       vel <- tryCatch(sapfluxr::velocity(x), error = function(e) NULL)
@@ -441,17 +441,18 @@ mod_explore_server <- function(id, project) {
     output$pulse_plot_ui <- shiny::renderUI({
       x <- project()
       shiny::req(x, !is.null(x$pulses), !is.null(clicked_pulse()))
-      shiny::plotOutput(ns("pulse_plot"), height = "420px")
+      plotly::plotlyOutput(ns("pulse_plot"), height = "460px")
     })
 
-    output$pulse_plot <- shiny::renderPlot({
+    output$pulse_plot <- plotly::renderPlotly({
       x <- project()
       pid <- clicked_pulse()
       shiny::req(x, !is.null(x$pulses), !is.null(pid))
-      tryCatch(
-        sapfluxr::plot_pulse(x, pulse_id = pid),
+      df <- tryCatch(
+        sapfluxr::plot_data(x, "pulse", pulse_id = pid),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
+      pulse_plotly(df, filename = paste0(x$tree$tree_id %||% "tree", "_pulse_", pid))
     })
   })
 }

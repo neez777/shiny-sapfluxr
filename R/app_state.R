@@ -76,35 +76,54 @@ notify <- function(text, type = c("message", "warning", "error"), duration = 10)
 
 #' Apply a sapfluxr step to the analysis
 #'
+#' In the app, the analysis manager (`analysis_manager()`) is asked first: it
+#' builds the analysis if needed, and asks before running a step on an
+#' analysis whose data or settings have since changed.
+#'
 #' @param project A `reactiveVal` holding the `sapflow` object.
 #' @param fn Name of an exported sapfluxr step, for example `"correct_spacing"`.
 #' @param args Named list of arguments after the object. `NULL` entries are
 #'   dropped so the step uses its defaults.
 #' @param label Progress label shown while the step runs.
-#' @return `TRUE` when the step ran and the object was replaced, `FALSE`
-#'   otherwise, invisibly.
+#' @return Without the manager (outside the app), `TRUE` when the step ran and
+#'   the object was replaced, `FALSE` otherwise, invisibly. With it, `NULL`:
+#'   the step may wait on a dialog.
 #' @keywords internal
 #' @noRd
 run_step <- function(project, fn, args = list(), label = NULL) {
-  x <- shiny::isolate(project())
-  if (is.null(x)) {
-    notify("Create the analysis on the Setup page first.", "warning")
-    return(invisible(FALSE))
-  }
   step_fn <- getExportedValue("sapfluxr", fn)
   args <- args[!vapply(args, is.null, logical(1))]
 
-  run <- function() do.call(step_fn, c(list(x), args), quote = TRUE)
-  result <- if (is.null(shiny::getDefaultReactiveDomain())) {
-    capture_conditions(run)
-  } else {
-    shiny::withProgress(message = label %||% paste0("Running ", fn, "()"),
-                        value = 0.5, capture_conditions(run))
+  go <- function() {
+    x <- shiny::isolate(project())
+    if (is.null(x)) {
+      notify("Load the heat pulse data and choose the probe first.", "warning")
+      return(invisible(FALSE))
+    }
+    run <- function() do.call(step_fn, c(list(x), args), quote = TRUE)
+    message <- label %||% paste0("Running ", fn, "()")
+    result <- if (is.null(shiny::getDefaultReactiveDomain())) {
+      capture_conditions(run)
+    } else if (fn %in% steps_with_progress()) {
+      # The step reports its progress (through progressr) as it goes.
+      # progressr is off by default when R is not interactive, as under a
+      # Shiny server, so it is switched on for the step.
+      old <- options(progressr.enable = TRUE)
+      on.exit(options(old), add = TRUE)
+      progressr::withProgressShiny(capture_conditions(run), message = message,
+                                   value = 0)
+    } else {
+      shiny::withProgress(message = message, value = 0.5, capture_conditions(run))
+    }
+    ok <- report_conditions(result)
+    if (ok) project(result$value)
+    invisible(ok)
   }
 
-  ok <- report_conditions(result)
-  if (ok) project(result$value)
-  invisible(ok)
+  domain <- shiny::getDefaultReactiveDomain()
+  manager <- if (!is.null(domain)) domain$userData$analysis
+  if (is.null(manager)) return(go())
+  manager$ensure(go, fn)
 }
 
 #' Pipeline status of the analysis, or NULL before it exists
@@ -159,4 +178,16 @@ step_args <- function(x, step) {
   hits <- Filter(function(e) identical(e$step, step), x$history)
   if (length(hits) == 0) return(NULL)
   hits[[length(hits)]]$args
+}
+
+#' Steps that report their progress
+#'
+#' These sapfluxr steps signal progress through progressr, so the app shows
+#' a bar that fills as they run; other steps show a bar at half way.
+#'
+#' @return Character vector of step function names.
+#' @keywords internal
+#' @noRd
+steps_with_progress <- function() {
+  "calc_velocity"
 }

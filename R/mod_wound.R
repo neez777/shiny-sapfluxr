@@ -13,12 +13,20 @@ mod_wound_ui <- function(id) {
         title = "Settings",
         status = "primary",
         solidHeader = TRUE,
-        shiny::numericInput(
-          ns("wound_diameter"),
-          "Wound diameter (cm, blank = from the wood properties)",
-          value = NA,
-          min = 0,
-          step = 0.01
+        shiny::radioButtons(
+          ns("diameter_source"),
+          label_help(
+            "Wound diameter",
+            "From the wood properties uses the drill bit diameter plus the wound addition on each side, growing over time if a final diameter and dates are set (listed below). A fixed diameter applies one value to the whole record; it starts at the wood properties' initial diameter."
+          ),
+          choices = c("From the wood properties" = "wood", "A fixed diameter" = "fixed"),
+          selected = "wood"
+        ),
+        shiny::conditionalPanel(
+          condition = "input.diameter_source == 'fixed'",
+          ns = ns,
+          shiny::numericInput(ns("wound_diameter"), "Fixed wound diameter (cm)",
+                              value = NA, min = 0, step = 0.01)
         ),
         shiny::radioButtons(
           ns("math"),
@@ -31,7 +39,10 @@ mod_wound_ui <- function(id) {
         ),
         shiny::selectInput(
           ns("coefficients"),
-          "Coefficient table",
+          label_help(
+            "Coefficient table",
+            "Burgess et al. (2001) wound coefficients for 5 mm or 6 mm probe spacing. From the probe spacing picks the table that matches the probe settings."
+          ),
           choices = c(
             "From the probe spacing" = "",
             "5 mm spacing" = "5mm",
@@ -114,9 +125,28 @@ mod_wound_server <- function(id, project, status) {
       )
     })
 
+    # The fixed diameter starts at the wood properties' initial wound diameter.
+    # Updated only when the wood properties change, so a typed value survives
+    # the other steps being run.
+    initial_diameter <- shiny::reactive(wood_wound_diameter(project()))
+    shown_diameter <- shiny::reactiveVal(-1)
+    shiny::observe({
+      d <- initial_diameter()
+      if (identical(d, shiny::isolate(shown_diameter()))) return()
+      shown_diameter(d)
+      shiny::updateNumericInput(session, "wound_diameter", value = if (is.null(d)) NA else d)
+      shiny::updateRadioButtons(session, "diameter_source",
+                                selected = if (is.null(d)) "fixed" else "wood")
+    })
+
     shiny::observeEvent(input$run, {
+      fixed <- identical(input$diameter_source, "fixed")
+      if (fixed && is.null(num_or_null(input$wound_diameter))) {
+        notify("Enter the wound diameter (cm).", type = "error")
+        return()
+      }
       args <- list(
-        wound_diameter = num_or_null(input$wound_diameter),
+        wound_diameter = if (fixed) num_or_null(input$wound_diameter) else NULL,
         math = input$math,
         coefficients = text_or_null(input$coefficients)
       )
@@ -178,4 +208,24 @@ mod_wound_server <- function(id, project, status) {
       app_table(tbl)
     })
   })
+}
+
+#' Initial wound diameter from the wood properties
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return The fixed wound diameter (cm), else the drill bit diameter plus the
+#'   wound addition on each side (cm), else `NULL`.
+#' @keywords internal
+#' @noRd
+wood_wound_diameter <- function(x) {
+  wc <- if (!is.null(x) && !is.null(x$tree$wood)) x$tree$wood$wound_correction else NULL
+  if (is.null(wc)) return(NULL)
+  if (is.numeric(wc$wound_diameter_cm) && length(wc$wound_diameter_cm) == 1L) {
+    return(wc$wound_diameter_cm)
+  }
+  if (is.numeric(wc$drill_bit_diameter_mm) && length(wc$drill_bit_diameter_mm) == 1L) {
+    addition <- if (is.numeric(wc$wound_addition_mm)) wc$wound_addition_mm[1] else 0.3
+    return((wc$drill_bit_diameter_mm + 2 * addition) / 10)
+  }
+  NULL
 }

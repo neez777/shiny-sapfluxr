@@ -63,7 +63,11 @@ app_ui <- function() {
         sd("Other series", tabName = "series", icon = shiny::icon("ruler-vertical")),
         sd("Trim days", tabName = "trim", icon = shiny::icon("cut"))
       ),
-      shinydashboard::menuItem("Setup", tabName = "setup", icon = shiny::icon("cog")),
+      shinydashboard::menuItem(
+        "Setup", icon = shiny::icon("cog"), startExpanded = TRUE,
+        sd("Probe", tabName = "probe", icon = shiny::icon("thermometer-half")),
+        sd("Wood and tree", tabName = "wood", icon = shiny::icon("tree"))
+      ),
       shinydashboard::menuItem(
         "Processing", icon = shiny::icon("stream"), startExpanded = TRUE,
         sd("Velocity", tabName = "velocity", icon = shiny::icon("calculator")),
@@ -77,11 +81,7 @@ app_ui <- function() {
       ),
       shinydashboard::menuItem("Explore", tabName = "explore", icon = shiny::icon("chart-line")),
       shinydashboard::menuItem("Script & export", tabName = "export", icon = shiny::icon("code")),
-      shiny::tags$li(shiny::actionLink("start_over", "Start over", icon = shiny::icon("redo"))),
-      shiny::tags$li(
-        style = "padding: 10px 15px;",
-        shiny::checkboxInput("demo_mode", "Demo mode (example data)", value = FALSE)
-      )
+      shiny::tags$li(shiny::actionLink("start_over", "Start over", icon = shiny::icon("redo")))
     ),
     shiny::div(
       style = "padding: 0 15px 15px 15px; font-size: 0.8em; color: #999;",
@@ -89,7 +89,8 @@ app_ui <- function() {
       shiny::p(shiny::strong("sapfluxr "), getNamespaceVersion("sapfluxr")),
       shiny::p(shiny::a("Report issues", href = "https://github.com/neez777/sapfluxr/issues",
                         target = "_blank"))
-    )
+    ),
+    logo_footer()
   )
 
   page <- function(tab, title, ...) {
@@ -101,8 +102,10 @@ app_ui <- function() {
     shiny::tags$head(
       shiny::tags$link(rel = "stylesheet", type = "text/css", href = "www/custom.css"),
       shiny::tags$link(rel = "icon", type = "image/png", href = "www/sapfluxr.png"),
+      background_style(),
       shiny::tags$script(src = "www/app.js")
     ),
+    shiny::uiOutput("analysis_banner"),
     shinydashboard::tabItems(
       page("site", "Site", mod_site_ui("site")),
       page("heat_pulse", "Heat pulse data", mod_import_ui("heat_pulse", "heat_pulse")),
@@ -112,7 +115,8 @@ app_ui <- function() {
            mod_import_ui("dendrometer", "dendrometer"),
            mod_import_ui("soil_moisture", "soil_moisture")),
       page("trim", "Trim days", mod_trim_ui("trim")),
-      page("setup", "Setup", mod_setup_ui("setup")),
+      page("probe", "Probe", mod_probe_ui("probe")),
+      page("wood", "Wood and tree", mod_wood_ui("wood")),
       page("velocity", "Velocity", mod_velocity_ui("velocity")),
       page("quality", "Quality", mod_quality_ui("quality")),
       page("zero_flow", "Zero flow", mod_zero_flow_ui("zero_flow")),
@@ -126,12 +130,61 @@ app_ui <- function() {
     )
   )
 
-  shinydashboard::dashboardPage(
-    shinydashboard::dashboardHeader(title = "sapfluxr", titleWidth = 250),
-    sidebar,
-    body,
-    title = "sapfluxr"
+  shiny::tagList(
+    shinydashboard::dashboardPage(
+      shinydashboard::dashboardHeader(
+        title = "sapfluxr", titleWidth = 250,
+        # Demo mode (top right): shows the example-data buttons and turns the
+        # header amber (body.demo-mode rules in custom.css).
+        shiny::tags$li(
+          class = "dropdown demo-switch",
+          shiny::checkboxInput("demo_mode", "Demo mode (example data)", value = FALSE)
+        )
+      ),
+      sidebar,
+      body,
+      title = "sapfluxr"
+    )
   )
+}
+
+#' Package logos under the sidebar menu
+#'
+#' @return A tag.
+#' @keywords internal
+#' @noRd
+logo_footer <- function() {
+  logo <- function(href, src) {
+    shiny::tags$a(href = href, target = "_blank",
+                  shiny::tags$img(src = src, height = "60px", style = "margin: 5px;"))
+  }
+  shiny::tags$footer(
+    id = "fixed-logo-footer",
+    shiny::div(style = "padding: 5px; text-align: center;",
+               logo("https://github.com/neez777/sapfluxr", "www/sapfluxr.png"),
+               logo("https://github.com/neez777/shiny-sapfluxr", "www/shiny_sapfluxr.png"))
+  )
+}
+
+#' Faint tree image in the bottom-right corner of every page
+#'
+#' Written inline rather than in custom.css so the image path resolves the
+#' same way behind a reverse proxy.
+#'
+#' @return A style tag.
+#' @keywords internal
+#' @noRd
+background_style <- function() {
+  shiny::tags$style(shiny::HTML(
+    ".content-wrapper { position: relative; z-index: 0; }
+     .content-wrapper::before {
+       content: \"\"; position: fixed; bottom: 0; right: 0;
+       width: 702px; height: 473px;
+       background-image: url('www/sapfluxr_bg.png');
+       background-repeat: no-repeat; background-position: bottom right;
+       background-size: contain; opacity: 0.10; z-index: 0; pointer-events: none;
+     }"
+  ))
 }
 
 #' App server
@@ -176,8 +229,30 @@ app_server <- function(input, output, session) {
     )
   })
 
-  mod_setup_server("setup", inputs = inputs, site = site$site,
-                   tree_yaml = site$tree_yaml, project = project, demo = demo)
+  # The probe page draws the probe in the tree from the wood page's settings,
+  # and the wood page draws it from the probe page's settings.
+  probe <- mod_probe_server(
+    "probe",
+    device_probe = shiny::reactive({
+      hp <- heat_pulse()
+      if (is.null(hp)) NULL else hp$device_probe
+    }),
+    wood_cfg = shiny::reactive({
+      w <- wood()
+      if (is.null(w)) NULL else w$cfg
+    })
+  )
+  wood <- mod_wood_server(
+    "wood", tree_yaml = site$tree_yaml,
+    probe_cfg = shiny::reactive({
+      p <- probe()
+      if (is.null(p)) NULL else p$cfg
+    })
+  )
+  # The analysis is built from all of the above; there is no page for it.
+  analysis <- analysis_manager(input, output, session, inputs = inputs, site = site$site,
+                               tree_id = site$tree_id, probe = probe, wood = wood,
+                               project = project)
 
   # Processing ----------------------------------------------------------------
   mod_velocity_server("velocity", project = project, status = status)
@@ -201,10 +276,16 @@ app_server <- function(input, output, session) {
       weather = !is.null(weather()),
       series = !is.null(dendro()) || !is.null(soil()),
       trim = !is.null(attr(trimmed(), "days")),
-      setup = !is.null(project()),
+      probe = !is.null(probe()),
+      wood = !is.null(wood()),
       vapply(tab_steps(), function(s) s %in% done, logical(1))
     )
-    session$sendCustomMessage("stage-ticks", as.list(ticks))
+    # Logger velocities need no calculating.
+    if (identical(project()$capabilities$input_type, "velocity")) ticks[["velocity"]] <- TRUE
+    ticks <- as.list(ticks)
+    # Pages that do not apply (one velocity method) are marked, not ticked.
+    for (tab in skipped_tabs(project())) ticks[[tab]] <- "skip"
+    session$sendCustomMessage("stage-ticks", ticks)
   })
 
   # Demo mode and start over -------------------------------------------------

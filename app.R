@@ -26,3 +26,4 @@ local({
 
 pkgload::load_all(".", export_all = FALSE, helpers = FALSE, quiet = TRUE)
 shinysapfluxr::run_app()
+

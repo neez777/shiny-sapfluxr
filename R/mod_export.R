@@ -135,7 +135,7 @@ mod_export_server <- function(id, project, status) {
     output$summary <- shiny::renderText({
       x <- project()
       shiny::validate(
-        shiny::need(!is.null(x), "Create the analysis on the Setup page first.")
+        shiny::need(!is.null(x), "Load the heat pulse data and choose the probe first.")
       )
       paste(utils::capture.output(print(x)), collapse = "\n")
     })
@@ -143,7 +143,7 @@ mod_export_server <- function(id, project, status) {
     output$steps_table <- DT::renderDT({
       x <- project()
       shiny::validate(
-        shiny::need(!is.null(x), "Create the analysis on the Setup page first.")
+        shiny::need(!is.null(x), "Load the heat pulse data and choose the probe first.")
       )
       st <- sapfluxr::steps(x)
       # Settings written by the app live in the session folder; show their names.
@@ -154,7 +154,7 @@ mod_export_server <- function(id, project, status) {
     output$script_text <- shiny::renderText({
       x <- project()
       shiny::validate(
-        shiny::need(!is.null(x), "Create the analysis on the Setup page first.")
+        shiny::need(!is.null(x), "Load the heat pulse data and choose the probe first.")
       )
       paste(app_script(x), collapse = "\n")
     })
@@ -162,7 +162,7 @@ mod_export_server <- function(id, project, status) {
     output$table_info <- shiny::renderUI({
       x <- project()
       shiny::validate(
-        shiny::need(!is.null(x), "Create the analysis on the Setup page first.")
+        shiny::need(!is.null(x), "Load the heat pulse data and choose the probe first.")
       )
       tbl <- export_get_table(x, input$table)
       shiny::validate(

@@ -1,19 +1,19 @@
 # One import page for every data source: heat pulse data (raw traces or
 # logger velocities), weather, dendrometer and soil moisture. Reading, column
-# mapping, choosing a unit, clock drift and clock offset all go through
-# sapfluxr readers and preparation steps, which record themselves so the
-# exported script repeats them.
+# mapping, choosing a unit or series, clock drift and clock alignment all go
+# through sapfluxr readers and preparation steps, which record themselves so
+# the exported script repeats them.
 
 #' Settings for each kind of data source
 #'
 #' @param kind `"heat_pulse"`, `"weather"`, `"dendrometer"` or `"soil_moisture"`.
-#' @return List of labels, the example file and the default clock.
+#' @return List of labels, the example file and the reader kind.
 #' @keywords internal
 #' @noRd
 import_kind <- function(kind) {
   switch(
     kind,
-    heat_pulse = list(title = "Heat pulse data", example = "Sample_HeatPulse_Data.txt",
+    heat_pulse = list(title = "Heat pulse data", example = "Sample_HeatPulse_Data.txt.gz",
                       example_velocity = "Sample_SFM1_Summary.csv", reader = NULL),
     weather = list(title = "Weather", example = "Sample_Meteorological_Data.txt",
                    reader = "weather"),
@@ -48,6 +48,9 @@ preset_choices <- function(reader) {
 #' @keywords internal
 #' @noRd
 mapping_targets <- function(reader) {
+  if (is.null(reader) || length(reader) != 1L || is.na(reader) || !nzchar(reader)) {
+    return(character())
+  }
   preset <- switch(reader, pulses = NULL, velocity = "generic_velocity",
                    weather = "generic_weather", series = "generic_series")
   if (is.null(preset)) return(c("datetime", "pulse_id", "do", "di", "uo", "ui"))
@@ -70,8 +73,264 @@ file_header <- function(path) {
   if (length(lines) == 0) return(character())
   line <- if (grepl("^\"?TOA5", lines[1]) && length(lines) > 1) lines[2] else lines[1]
   line <- sub("^\ufeff", "", line)
+  # JSON logger files (ICT raw traces) have no column header.
+  if (grepl("^\\s*[[{]", line)) return(character())
   delim <- if (grepl("\t", line)) "\t" else if (grepl(";", line) && !grepl(",", line)) ";" else ","
   trimws(gsub("\"", "", strsplit(line, delim, fixed = TRUE)[[1]]))
+}
+
+#' Short coloured status note
+#'
+#' @param tone `"success"`, `"info"` or `"warning"`.
+#' @param icon_name Font Awesome icon name.
+#' @param ... Content inside the note.
+#' @return A `div` tag.
+#' @keywords internal
+#' @noRd
+status_note <- function(tone, icon_name, ...) {
+  palette <- switch(
+    tone,
+    success = c(bg = "#dff0d8", fg = "#3c763d"),
+    info = c(bg = "#d9edf7", fg = "#31708f"),
+    warning = c(bg = "#fcf8e3", fg = "#8a6d3b"),
+    c(bg = "#f5f5f5", fg = "#333333")
+  )
+  style <- sprintf(
+    "padding: 8px 12px; border-radius: 4px; margin-top: 8px; margin-bottom: 8px; background: %s; color: %s;",
+    palette[["bg"]], palette[["fg"]]
+  )
+  shiny::div(style = style, shiny::icon(icon_name), ...)
+}
+
+#' Readable label for a mapped column name
+#'
+#' @param var Character vector of target column names.
+#' @return Character vector of readable labels.
+#' @keywords internal
+#' @noRd
+mapping_label <- function(var) {
+  labels <- c(
+    datetime = "Date and time",
+    air_temp_c = "Air temperature (\u00b0C)",
+    relative_humidity = "Relative humidity (%)",
+    pressure_kpa = "Air pressure (kPa)",
+    vpd_kpa = "VPD (kPa)",
+    wind_speed_m_s = "Wind speed (m/s)",
+    solar_w_m2 = "Solar radiation (W/m\u00b2)",
+    rain_mm = "Rain (mm)",
+    value = "Reading",
+    series = "Series (tree)",
+    temperature = "Logger temperature"
+  )
+  out <- unname(labels[var])
+  ifelse(is.na(out), var, out)
+}
+
+#' Extract a clean named character vector of column mappings
+#'
+#' @param data Selected table or heat pulse data object.
+#' @param fallback Optional outer object (for multi-unit velocity lists).
+#' @return Named character vector `target = file_column` (possibly empty).
+#' @keywords internal
+#' @noRd
+extract_column_mapping <- function(data, fallback = NULL) {
+  mapping <- attr(data, "column_mapping") %||% attr(fallback, "column_mapping")
+  if (is.null(mapping) || length(mapping) == 0) return(character())
+  if (is.list(mapping)) mapping <- unlist(mapping, use.names = TRUE)
+  mapping <- as.character(mapping)
+  nms <- names(attr(data, "column_mapping") %||% attr(fallback, "column_mapping"))
+  if (!is.null(nms) && length(nms) == length(mapping)) names(mapping) <- nms
+  keep <- !is.na(mapping) & nzchar(mapping)
+  mapping[keep]
+}
+
+#' Format the range of a numeric column
+#'
+#' @param x Numeric vector.
+#' @return Character scalar.
+#' @keywords internal
+#' @noRd
+format_num_range <- function(x) {
+  ok <- !is.na(x)
+  if (!any(ok)) return("all missing")
+  r <- range(x[ok])
+  sprintf("%g to %g", signif(r[1], 4), signif(r[2], 4))
+}
+
+#' Weather VPD availability note
+#'
+#' @param data Weather data frame.
+#' @param mapping Named character vector from `extract_column_mapping()`.
+#' @return A `div` tag.
+#' @keywords internal
+#' @noRd
+weather_vpd_note <- function(data, mapping) {
+  cols <- names(data)
+  if ("vpd_kpa" %in% cols) {
+    vpd_col <- if ("vpd_kpa" %in% names(mapping)) unname(mapping[["vpd_kpa"]]) else "vpd_kpa"
+    return(status_note("success", "check-circle",
+                       sprintf(" VPD read from column %s.", vpd_col)))
+  }
+  if (all(c("air_temp_c", "relative_humidity") %in% cols)) {
+    return(status_note(
+      "info", "info-circle",
+      " The file has no VPD column. VPD will be calculated from air temperature and relative humidity when the analysis is set up."
+    ))
+  }
+  status_note(
+    "warning", "exclamation-triangle",
+    " The file has no VPD, and no air temperature and relative humidity to calculate it from. Zero-flow detection that uses VPD will not be available."
+  )
+}
+
+#' Build the column mapping report UI
+#'
+#' @param data Imported data (selected unit for velocity files).
+#' @param type Source kind (`"pulses"`, `"velocity"`, `"weather"`, `"series"`).
+#' @param fallback Optional outer object for attribute lookup.
+#' @return UI tag or `NULL`.
+#' @keywords internal
+#' @noRd
+mapping_report_ui <- function(data, type, fallback = NULL) {
+  mapping <- extract_column_mapping(data, fallback)
+  is_weather <- identical(type, "weather")
+  if (length(mapping) == 0 && !is_weather) return(NULL)
+
+  if (is_weather) {
+    num_cols <- names(data)[vapply(data, is.numeric, logical(1))]
+    all_cols <- union(names(mapping), num_cols)
+    rows <- lapply(all_cols, function(col) {
+      file_col <- if (col %in% names(mapping)) unname(mapping[[col]]) else ""
+      is_num <- col %in% names(data) && is.numeric(data[[col]])
+      rng <- if (is_num) format_num_range(data[[col]]) else ""
+      n_miss <- if (is_num) format(sum(is.na(data[[col]])), big.mark = ",") else ""
+      shiny::tags$tr(
+        shiny::tags$td(mapping_label(col)),
+        shiny::tags$td(file_col),
+        shiny::tags$td(rng),
+        shiny::tags$td(n_miss)
+      )
+    })
+    tbl <- if (length(rows) > 0) {
+      shiny::tags$table(
+        class = "table table-condensed",
+        style = "margin-bottom: 0; font-size: 0.9em;",
+        shiny::tags$thead(
+          shiny::tags$tr(
+            shiny::tags$th("Variable"),
+            shiny::tags$th("Column"),
+            shiny::tags$th("Range"),
+            shiny::tags$th("Missing")
+          )
+        ),
+        shiny::tags$tbody(rows)
+      )
+    }
+    return(shiny::div(
+      style = "margin-top: 10px;",
+      if (!is.null(tbl)) shiny::div(class = "well well-sm", shiny::h5("Column mapping"), tbl),
+      weather_vpd_note(data, mapping)
+    ))
+  }
+
+  rows <- lapply(names(mapping), function(col) {
+    shiny::tags$tr(
+      shiny::tags$td(mapping_label(col)),
+      shiny::tags$td(unname(mapping[[col]]))
+    )
+  })
+  shiny::div(
+    class = "well well-sm",
+    style = "margin-top: 10px;",
+    shiny::h5("Column mapping"),
+    shiny::tags$table(
+      class = "table table-condensed",
+      style = "margin-bottom: 0; font-size: 0.9em;",
+      shiny::tags$thead(
+        shiny::tags$tr(
+          shiny::tags$th("Variable"),
+          shiny::tags$th("Column")
+        )
+      ),
+      shiny::tags$tbody(rows)
+    )
+  )
+}
+
+#' Summarise the series present in a dendrometer or soil moisture table
+#'
+#' @param data Table returned by `sapfluxr::read_series()`.
+#' @return Data frame with columns `Series`, `Start`, `End`, `Readings` and
+#'   `Interval (min)`.
+#' @keywords internal
+#' @noRd
+summarise_series_table <- function(data) {
+  series_ids <- sort(unique(as.character(data$series)))
+  if (length(series_ids) == 0) {
+    return(data.frame(
+      Series = character(),
+      Start = character(),
+      End = character(),
+      Readings = integer(),
+      `Interval (min)` = numeric(),
+      check.names = FALSE,
+      stringsAsFactors = FALSE
+    ))
+  }
+  rows <- lapply(series_ids, function(s) {
+    sub <- data[!is.na(data$series) & as.character(data$series) == s, , drop = FALSE]
+    times <- sub$datetime
+    ok_t <- !is.na(times)
+    start_str <- if (any(ok_t)) format(min(times[ok_t]), "%Y-%m-%d %H:%M") else ""
+    end_str <- if (any(ok_t)) format(max(times[ok_t]), "%Y-%m-%d %H:%M") else ""
+    n_read <- sum(!is.na(sub$value))
+    interval_min <- NA_real_
+    if (sum(ok_t) >= 2L) {
+      t_sorted <- sort(times[ok_t])
+      dt <- as.numeric(difftime(t_sorted[-1], t_sorted[-length(t_sorted)], units = "mins"))
+      dt <- dt[dt > 0]
+      if (length(dt) > 0) interval_min <- round(stats::median(dt), 1)
+    }
+    data.frame(
+      Series = s,
+      Start = start_str,
+      End = end_str,
+      Readings = n_read,
+      `Interval (min)` = interval_min,
+      check.names = FALSE,
+      stringsAsFactors = FALSE
+    )
+  })
+  do.call(rbind, rows)
+}
+
+#' Help text for the clock alignment box, tailored to each data kind
+#'
+#' @param kind Data kind, see `import_kind()`.
+#' @return Character scalar.
+#' @keywords internal
+#' @noRd
+clock_help_text <- function(kind) {
+  switch(
+    kind,
+    weather = paste(
+      "Check what the weather station's clock reads. The daily peak of",
+      "temperature or VPD should follow solar noon (dashed line) by a few hours."
+    ),
+    dendrometer = paste(
+      "Check what this logger's clock reads. TOMST loggers record UTC. A stem",
+      "shrinks during the day, so the reading should fall after sunrise and",
+      "recover in the evening and overnight."
+    ),
+    soil_moisture = paste(
+      "Check what this logger's clock reads. TOMST loggers record UTC. Soil",
+      "moisture has a weak daily cycle, so no offset is suggested from the data."
+    ),
+    paste(
+      "Check what the logger clock reads. Data are moved onto local standard",
+      "time at the site. Sap flow should peak a little after solar noon (dashed line)."
+    )
+  )
 }
 
 #' Import page UI
@@ -85,63 +344,77 @@ mod_import_ui <- function(id, kind) {
   ns <- shiny::NS(id)
   info <- import_kind(kind)
   is_hp <- kind == "heat_pulse"
+  is_series <- kind %in% c("dendrometer", "soil_moisture")
 
   file_box <- shinydashboard::box(
     width = NULL, title = paste(info$title, "file"), status = "primary", solidHeader = TRUE,
     if (is_hp) {
-      shiny::radioButtons(ns("data_type"), "The file holds",
-                          c("Raw temperature traces" = "pulses",
-                            "Velocities calculated by the logger" = "velocity"))
-    },
-    shiny::fileInput(ns("file"), NULL, placeholder = "No file selected"),
-    shiny::conditionalPanel(
-      condition = if (is_hp) "input.data_type == 'velocity'" else "true", ns = ns,
-      shiny::selectInput(ns("preset"), "Format",
-                         choices = if (is_hp) preset_choices("velocity") else preset_choices(info$reader))
-    ),
-    shiny::checkboxInput(ns("map_columns"), "Choose the columns myself", FALSE),
-    shiny::conditionalPanel("input.map_columns", ns = ns, shiny::uiOutput(ns("mapping"))),
-    shiny::textInput(ns("datetime_format"), "Date-time format (blank = detect, e.g. %d/%m/%Y %H:%M)"),
-    if (is_hp) {
-      shiny::conditionalPanel(
-        "input.data_type == 'velocity'", ns = ns,
-        shiny::selectInput(ns("ratio_type"), "Temperature ratios in the file are",
-                           c("Default for the format" = "", "Linear (dTd/dTu)" = "linear",
-                             "Logarithmic, ln(dTd/dTu)" = "log"))
+      shiny::radioButtons(
+        ns("data_type"), "The file holds",
+        c("Work it out from the file" = "auto",
+          "Raw temperature traces" = "pulses",
+          "Velocities calculated by the logger" = "velocity"),
+        selected = "auto"
       )
     },
-    shiny::actionButton(ns("read"), "Read file", icon = shiny::icon("file-import"),
-                        class = "btn-primary"),
-    shiny::div(class = "demo-only", style = "margin-top: 10px;",
-               shiny::actionButton(ns("load_example"), "Load the example data",
-                                   icon = shiny::icon("flask"), class = "btn-info btn-sm"),
-               if (is_hp) {
-                 shiny::actionButton(ns("load_example_velocity"), "Load example logger velocities",
-                                     icon = shiny::icon("flask"), class = "btn-info btn-sm")
-               }),
-    shiny::uiOutput(ns("unit_picker"))
-  )
-
-  clock_box <- shinydashboard::box(
-    width = NULL, title = "Clock", status = "success", solidHeader = TRUE,
-    help_text("Say what the logger clock reads. Data are moved onto the analysis time",
-              "(local standard time at the site). The daily cycle should peak a little",
-              "after solar noon (dashed line) for sap flow and air temperature."),
-    shiny::uiOutput(ns("clock_gate")),
-    shiny::radioButtons(ns("clock"), "The logger clock reads",
-                        c("Local standard time" = "local", "UTC" = "utc", "Another offset" = "other"),
-                        inline = TRUE),
-    shiny::conditionalPanel(
-      "input.clock == 'other'", ns = ns,
-      shiny::sliderInput(ns("offset"), "Hours ahead of UTC", min = -12, max = 14,
-                         value = 0, step = 0.25)
+    shiny::fileInput(ns("file"), NULL, placeholder = "No file selected"),
+    if (is_hp) shiny::uiOutput(ns("detected")),
+    if (is_hp) {
+      shiny::conditionalPanel(
+        condition = "output.is_velocity", ns = ns,
+        shiny::selectInput(ns("preset"), "Format", choices = preset_choices("velocity"))
+      )
+    } else {
+      shiny::selectInput(ns("preset"), "Format", choices = preset_choices(info$reader))
+    },
+    shiny::checkboxInput(ns("map_columns"), "Choose the columns myself", FALSE),
+    shiny::conditionalPanel("input.map_columns", ns = ns, shiny::uiOutput(ns("mapping"))),
+    shiny::checkboxInput(
+      ns("detect_format"),
+      label_help(
+        "Detect the date-time format",
+        "The reader works out the date-time format from the file (the format's own setting for known loggers). Untick to give it yourself, for example when day and month could be confused."
+      ),
+      value = TRUE
     ),
-    shiny::actionButton(ns("estimate"), "Suggest from the data", icon = shiny::icon("magic"),
-                        class = "btn-default btn-sm"),
-    shiny::actionButton(ns("apply_clock"), "Apply", icon = shiny::icon("check"),
-                        class = "btn-success btn-sm"),
-    shiny::uiOutput(ns("clock_status")),
-    shiny::plotOutput(ns("profile"), height = "280px")
+    shiny::conditionalPanel(
+      "!input.detect_format", ns = ns,
+      shiny::textInput(
+        ns("datetime_format"),
+        label_help(
+          "Date-time format",
+          "strptime codes: %d day, %m month, %Y four-digit year, %H hour, %M minute, %S second. For example 31/12/2024 23:50 is %d/%m/%Y %H:%M."
+        ),
+        value = "%d/%m/%Y %H:%M"
+      )
+    ),
+    if (is_hp) {
+      shiny::conditionalPanel(
+        "output.is_velocity", ns = ns,
+        shiny::selectInput(
+          ns("ratio_type"),
+          label_help(
+            "Temperature ratios in the file are",
+            "How the logger stored the downstream/upstream temperature ratio. Default for the format uses what the chosen format records (linear for the ICT SFM1, logarithmic for Implexx); change it only if the logger was set up differently."
+          ),
+          c("Default for the format" = "", "Linear (dTd/dTu)" = "linear",
+            "Logarithmic, ln(dTd/dTu)" = "log")
+        )
+      )
+    },
+    shiny::actionButton(ns("read"), "Read again", icon = shiny::icon("redo"),
+                        class = "btn-primary"),
+    shiny::div(
+      class = "demo-only", style = "margin-top: 10px;",
+      shiny::actionButton(ns("load_example"), "Load the example data",
+                          icon = shiny::icon("flask"), class = "btn-info btn-sm"),
+      if (is_hp) {
+        shiny::actionButton(ns("load_example_velocity"), "Load example logger velocities",
+                            icon = shiny::icon("flask"), class = "btn-info btn-sm")
+      }
+    ),
+    if (is_hp) shiny::uiOutput(ns("unit_picker")),
+    shiny::uiOutput(ns("mapping_report"))
   )
 
   drift_box <- if (is_hp) {
@@ -157,11 +430,41 @@ mod_import_ui <- function(id, kind) {
     )
   }
 
-  shiny::fluidRow(
-    shiny::column(5, file_box, drift_box),
-    shiny::column(7, clock_box,
-                  shinydashboard::box(width = NULL, title = "Summary", status = "info",
-                                      solidHeader = TRUE, shiny::verbatimTextOutput(ns("summary"))))
+  series_box <- if (is_series) {
+    shiny::conditionalPanel(
+      condition = "output.has_series", ns = ns,
+      shinydashboard::box(
+        width = NULL, title = "Series in the file", status = "primary", solidHeader = TRUE,
+        help_text("Choose the series that belongs to the tree you are analysing."),
+        DT::DTOutput(ns("series_table")),
+        shiny::div(
+          style = "margin-top: 10px;",
+          shiny::actionButton(ns("use_series"), "Use selected series",
+                              icon = shiny::icon("check"), class = "btn-success")
+        ),
+        shiny::uiOutput(ns("series_status"))
+      )
+    )
+  }
+
+  summary_box <- shinydashboard::box(
+    width = NULL, title = "Summary", status = "info", solidHeader = TRUE,
+    shiny::verbatimTextOutput(ns("summary"))
+  )
+
+  shiny::tagList(
+    shiny::fluidRow(
+      shiny::column(5, file_box, drift_box),
+      shiny::column(7, series_box, summary_box)
+    ),
+    shiny::fluidRow(
+      shinydashboard::box(
+        width = 12, title = "Clock alignment", status = "success", solidHeader = TRUE,
+        collapsible = TRUE,
+        help_text(clock_help_text(kind)),
+        mod_clock_ui(ns("clock"))
+      )
+    )
   )
 }
 
@@ -181,37 +484,94 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
   shiny::moduleServer(id, function(input, output, session) {
     ns <- session$ns
     info <- import_kind(kind)
+    is_hp <- kind == "heat_pulse"
+    is_series <- kind %in% c("dendrometer", "soil_moisture")
 
     raw <- shiny::reactiveVal(NULL)       # what the reader returned
     source_kind <- shiny::reactiveVal(NULL)
     unit <- shiny::reactiveVal(NULL)
     drift <- shiny::reactiveVal(NULL)
-    applied_offset <- shiny::reactiveVal(NULL)
-    suggestion <- shiny::reactiveVal(NULL)
+    detected <- shiny::reactiveVal(NULL)
+    last_source <- shiny::reactiveVal(NULL)
 
     reader_kind <- shiny::reactive({
-      if (kind == "heat_pulse") input$data_type %||% "pulses" else info$reader
+      if (!is_hp) return(info$reader)
+      choice <- input$data_type %||% "auto"
+      if (identical(choice, "auto")) {
+        det <- detected()
+        if (is.null(det) || is.na(det$kind)) NA_character_ else det$kind
+      } else {
+        choice
+      }
+    })
+
+    output$is_velocity <- shiny::reactive({
+      is_hp && identical(reader_kind(), "velocity")
+    })
+    shiny::outputOptions(output, "is_velocity", suspendWhenHidden = FALSE)
+
+    output$detected <- shiny::renderUI({
+      if (!is_hp) return(NULL)
+      det <- detected()
+      if (is.null(det)) return(NULL)
+      reason_text <- if (!is.null(det$reason) && !is.na(det$reason) && nzchar(det$reason)) {
+        paste0(" ", det$reason)
+      } else {
+        ""
+      }
+      choice <- input$data_type %||% "auto"
+
+      if (is.na(det$kind)) {
+        return(status_note(
+          "warning", "exclamation-triangle",
+          " Could not detect the file type.", reason_text,
+          " Choose whether the file holds raw temperature traces or logger velocities above."
+        ))
+      }
+
+      type_label <- function(k) {
+        if (identical(k, "pulses")) "raw temperature traces" else "velocities calculated by the logger"
+      }
+      det_note <- status_note(
+        "success", "check-circle",
+        " Detected: ", type_label(det$kind), ".", reason_text
+      )
+      if (!identical(choice, "auto") && !identical(choice, det$kind)) {
+        return(shiny::tagList(
+          det_note,
+          status_note(
+            "warning", "exclamation-triangle",
+            sprintf(" You have chosen %s, which disagrees with what was detected from the file.",
+                    type_label(choice))
+          )
+        ))
+      }
+      det_note
     })
 
     # Column mapping -----------------------------------------------------------
     header <- shiny::reactive({
-      shiny::req(input$file)
-      file_header(input$file$datapath)
+      src <- last_source()
+      shiny::req(src)
+      file_header(src$path)
     })
     output$mapping <- shiny::renderUI({
       cols <- tryCatch(header(), error = function(e) character())
       if (length(cols) == 0) return(help_text("Choose a file to see its columns."))
       targets <- mapping_targets(reader_kind())
+      if (length(targets) == 0) return(help_text("Choose the file type to map its columns."))
       shiny::tagList(
         help_text("Leave a column as (none) if the file doesn't have it."),
         lapply(targets, function(t) {
-          shiny::selectInput(ns(paste0("map_", t)), t, choices = c("(none)" = "", cols))
+          shiny::selectInput(ns(paste0("map_", t)), mapping_label(t),
+                             choices = c("(none)" = "", cols))
         })
       )
     })
-    col_map <- function() {
+    col_map <- function(type = reader_kind()) {
       if (!isTRUE(input$map_columns)) return(NULL)
-      targets <- mapping_targets(reader_kind())
+      targets <- mapping_targets(type)
+      if (length(targets) == 0) return(NULL)
       values <- vapply(targets, function(t) input[[paste0("map_", t)]] %||% "", character(1))
       values <- values[nzchar(values)]
       if (length(values) == 0) NULL else values
@@ -219,8 +579,13 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
 
     # Reading ------------------------------------------------------------------
     read_source <- function(path, file_name, type) {
-      fmt <- text_or_null(input$datetime_format)
-      map <- col_map()
+      if (is.null(type) || length(type) != 1L || is.na(type) || !nzchar(type)) {
+        notify("Could not determine the file type. Choose the type above and click Read again.",
+               "warning")
+        return(invisible(FALSE))
+      }
+      fmt <- if (isFALSE(input$detect_format)) text_or_null(input$datetime_format) else NULL
+      map <- col_map(type)
       preset <- input$preset %||% (if (type == "weather") "generic_weather" else "auto")
       call_reader <- switch(
         type,
@@ -238,71 +603,180 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       if (!report_conditions(result)) return(invisible(FALSE))
       raw(set_source_name(result$value, file_name))
       source_kind(type)
-      unit(NULL)
+      if (identical(type, "series")) {
+        s_ids <- sort(unique(as.character(result$value$series)))
+        unit(if (length(s_ids) == 1L) s_ids[1] else NULL)
+      } else {
+        unit(NULL)
+      }
       drift(NULL)
-      applied_offset(NULL)
-      suggestion(NULL)
       notify(paste(info$title, "read."), "message", duration = 4)
       invisible(TRUE)
     }
 
+    shiny::observeEvent(input$file, {
+      shiny::req(input$file)
+      path <- input$file$datapath
+      file_name <- input$file$name
+      last_source(list(path = path, file_name = file_name))
+      type <- info$reader
+      if (is_hp) {
+        det <- tryCatch(
+          detect_heat_pulse_kind(path),
+          error = function(e) list(kind = NA_character_, reason = conditionMessage(e), interval_s = NA_real_)
+        )
+        detected(det)
+        choice <- input$data_type %||% "auto"
+        type <- if (identical(choice, "auto")) {
+          if (is.null(det) || is.na(det$kind)) NA_character_ else det$kind
+        } else {
+          choice
+        }
+      }
+      read_source(path, file_name, type)
+    })
+
     shiny::observeEvent(input$read, {
-      if (is.null(input$file)) {
+      src <- last_source()
+      if (is.null(src)) {
         notify("Choose a file first.", "warning")
         return()
       }
-      read_source(input$file$datapath, input$file$name, reader_kind())
-    })
-    shiny::observeEvent(input$load_example, {
-      if (kind == "heat_pulse") shiny::updateRadioButtons(session, "data_type", selected = "pulses")
-      type <- if (kind == "heat_pulse") "pulses" else info$reader
-      read_source(example_file_path(info$example), example_file_call(info$example), type)
-    })
-    shiny::observeEvent(input$load_example_velocity, {
-      shiny::updateRadioButtons(session, "data_type", selected = "velocity")
-      read_source(example_file_path(info$example_velocity),
-                  example_file_call(info$example_velocity), "velocity")
+      read_source(src$path, src$file_name, reader_kind())
     })
 
-    # Several units in one file: choose one ------------------------------------
+    shiny::observeEvent(input$load_example, {
+      if (is_hp) {
+        detected(NULL)
+        shiny::updateRadioButtons(session, "data_type", selected = "pulses")
+      }
+      type <- if (is_hp) "pulses" else info$reader
+      path <- tryCatch(example_file_path(info$example), error = function(e) {
+        notify(conditionMessage(e), "error")
+        NULL
+      })
+      if (is.null(path)) return()
+      call_name <- example_file_call(info$example)
+      last_source(list(path = path, file_name = call_name))
+      read_source(path, call_name, type)
+    })
+
+    shiny::observeEvent(input$load_example_velocity, {
+      detected(NULL)
+      shiny::updateRadioButtons(session, "data_type", selected = "velocity")
+      path <- tryCatch(example_file_path(info$example_velocity), error = function(e) {
+        notify(conditionMessage(e), "error")
+        NULL
+      })
+      if (is.null(path)) return()
+      call_name <- example_file_call(info$example_velocity)
+      last_source(list(path = path, file_name = call_name))
+      read_source(path, call_name, "velocity")
+    })
+
+    # Several units or series in one file --------------------------------------
     units <- shiny::reactive({
       r <- raw()
       if (is.null(r)) return(character())
-      if (identical(source_kind(), "series")) return(sort(unique(r$series)))
+      if (identical(source_kind(), "series")) return(sort(unique(as.character(r$series))))
       if (is.list(r) && !is.data.frame(r) && !inherits(r, "heat_pulse_data")) names(r) else character()
     })
+
     output$unit_picker <- shiny::renderUI({
+      if (!identical(source_kind(), "velocity")) return(NULL)
       u <- units()
       if (length(u) < 2) return(NULL)
-      label <- if (identical(source_kind(), "series")) "This file holds several series. Use" else
-        "This file holds several loggers or probes. Use"
-      shiny::div(style = "margin-top: 10px;",
-                 shiny::selectInput(ns("unit"), label, choices = u, selected = unit() %||% u[1]))
+      shiny::div(
+        style = "margin-top: 10px;",
+        shiny::selectInput(
+          ns("unit"), "This file holds several loggers or probes. Use",
+          choices = u, selected = unit() %||% u[1]
+        )
+      )
     })
-    shiny::observeEvent(input$unit, unit(input$unit))
+    shiny::observeEvent(input$unit, {
+      if (identical(source_kind(), "velocity")) unit(input$unit)
+    })
+
+    output$has_series <- shiny::reactive(is_series && !is.null(raw()))
+    shiny::outputOptions(output, "has_series", suspendWhenHidden = FALSE)
+
+    series_table_data <- shiny::reactive({
+      shiny::req(is_series, raw())
+      summarise_series_table(raw())
+    })
+
+    output$series_table <- DT::renderDT({
+      tbl <- series_table_data()
+      cur <- unit()
+      sel_idx <- if (!is.null(cur)) match(cur, tbl$Series) else 1L
+      if (is.na(sel_idx) || nrow(tbl) == 0) sel_idx <- if (nrow(tbl) > 0) 1L else NULL
+      DT::datatable(
+        tbl,
+        rownames = FALSE,
+        selection = list(mode = "single", selected = sel_idx),
+        options = list(dom = "t", pageLength = 50, scrollX = TRUE)
+      )
+    })
+
+    shiny::observeEvent(input$use_series, {
+      tbl <- series_table_data()
+      row <- input$series_table_rows_selected
+      if (length(row) != 1L || row < 1L || row > nrow(tbl)) {
+        notify("Select one series first.", "warning")
+        return()
+      }
+      unit(tbl$Series[row])
+    })
+
+    output$series_status <- shiny::renderUI({
+      shiny::req(is_series, raw())
+      cur <- unit()
+      if (is.null(cur)) {
+        return(status_note(
+          "warning", "info-circle",
+          " Select a series in the table and click Use selected series."
+        ))
+      }
+      status_note("success", "check-circle", " Using series ", shiny::strong(cur), ".")
+    })
 
     selected <- shiny::reactive({
       r <- raw()
-      shiny::req(r)
+      if (is.null(r)) return(NULL)
       u <- units()
-      if (length(u) < 2) {
-        if (is.list(r) && !is.data.frame(r) && !inherits(r, "heat_pulse_data")) return(r[[1]])
-        return(r)
-      }
-      choice <- unit() %||% u[1]
       if (identical(source_kind(), "series")) {
-        keep <- r[r$series == choice, , drop = FALSE]
+        if (length(u) < 2) return(r)
+        choice <- unit()
+        if (is.null(choice)) return(NULL)
+        keep <- r[!is.na(r$series) & as.character(r$series) == choice, , drop = FALSE]
         call <- attr(r, "sapfluxr_call")
         if (is.call(call)) {
           call$series <- choice
           attr(keep, "sapfluxr_call") <- call
         }
+        attr(keep, "column_mapping") <- attr(r, "column_mapping")
+        attr(keep, "default_clock") <- attr(r, "default_clock")
         return(keep)
       }
+      if (length(u) < 2) {
+        if (is.list(r) && !is.data.frame(r) && !inherits(r, "heat_pulse_data")) return(r[[1]])
+        return(r)
+      }
+      choice <- unit() %||% u[1]
       r[[choice]]
     })
 
-    # Clock drift ----------------------------------------------------------------
+    output$mapping_report <- shiny::renderUI({
+      r <- raw()
+      shiny::req(r)
+      type <- source_kind()
+      d <- if (identical(type, "velocity")) selected() else r
+      shiny::req(d)
+      mapping_report_ui(d, type, fallback = r)
+    })
+
+    # Clock drift --------------------------------------------------------------
     shiny::observeEvent(input$apply_drift, {
       device <- as.POSIXct(input$drift_device, tz = "UTC", optional = TRUE)
       actual <- as.POSIXct(input$drift_actual, tz = "UTC", optional = TRUE)
@@ -316,6 +790,7 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
 
     drifted <- shiny::reactive({
       d <- selected()
+      if (is.null(d)) return(NULL)
       dr <- drift()
       if (is.null(dr)) return(d)
       result <- capture_conditions(function() {
@@ -326,173 +801,42 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       result$value
     })
 
-    # Clock offset ---------------------------------------------------------------
-    default_offset <- shiny::reactive({
-      s <- site()
-      if (is.null(s)) return(0)
-      if (identical(input$preset, "tomst_dendro_long")) 0 else zone_offset_hours(s$tz)
-    })
-    chosen_offset <- function() {
-      switch(input$clock %||% "local",
-             local = default_offset(), utc = 0, other = input$offset)
-    }
-    # New data or a new site: apply the default offset.
-    shiny::observeEvent(list(raw(), site()), {
-      if (is.null(raw()) || is.null(site())) return()
-      if (identical(input$preset, "tomst_dendro_long")) {
-        shiny::updateRadioButtons(session, "clock", selected = "utc")
-      }
-      applied_offset(default_offset())
-    })
-    shiny::observeEvent(input$apply_clock, {
-      if (is.null(site())) {
-        notify("Set the site location first.", "warning")
-        return()
-      }
-      applied_offset(chosen_offset())
-    })
-
-    prepared <- shiny::reactive({
-      d <- drifted()
-      s <- site()
-      off <- applied_offset()
-      if (is.null(s) || is.null(off)) return(d)
-      result <- capture_conditions(function() sapfluxr::apply_clock_offset(d, utc_offset = off, tz = s$tz))
-      if (!report_conditions(result)) return(d)
-      result$value
-    })
-
-    output$clock_gate <- shiny::renderUI({
-      if (is.null(raw())) return(help_text("Read a file to check its clock."))
-      if (is.null(site())) {
-        return(shiny::div(class = "warning-message",
-                          "Set the site location to align this clock. Until then the data keep the times they were read with."))
-      }
-      NULL
-    })
-    output$clock_status <- shiny::renderUI({
-      off <- applied_offset()
-      s <- site()
-      sug <- suggestion()
-      shiny::tagList(
-        if (!is.null(off) && !is.null(s)) {
-          shiny::p(style = "margin-top: 8px;", shiny::icon("clock"),
-                   sprintf(" Clock read as %s, shown in %s.", utc_offset_label(off), s$tz))
-        },
-        if (!is.null(sug)) {
-          shiny::p(class = if (isTRUE(sug$inconclusive)) "warning-message" else "success-message",
-                   sprintf("Suggested from the data: %s (score %.2f%s).",
-                           utc_offset_label(sug$utc_offset), sug$score,
-                           if (isTRUE(sug$inconclusive)) ", inconclusive" else ""))
-        }
+    # Clock alignment ----------------------------------------------------------
+    clock <- mod_clock_server(
+      "clock",
+      source = drifted,
+      kind = source_kind,
+      site = site,
+      variable = if (kind %in% c("dendrometer", "soil_moisture")) kind,
+      default_utc = shiny::reactive(
+        identical(input$preset, "tomst_dendro_long") ||
+          identical(attr(raw(), "default_clock"), "UTC")
       )
-    })
-
-    # A signal with a daily cycle for the clock check.
-    clock_signal <- function(data, type) {
-      if (type == "pulses") {
-        times <- data$measurements$datetime
-        days <- unique(as.Date(times, tz = attr(times, "tzone") %||% "UTC"))
-        sub <- sapfluxr::trim_to_days(data, dates = utils::head(sort(days), 7))
-        # Only the timing of the daily cycle matters here, so a nominal
-        # thermal diffusivity is enough.
-        x <- suppressWarnings(suppressMessages(sapfluxr::calc_velocity(
-          sapfluxr::sapflow(pulses = sub, probe = "symmetrical"), methods = "HRM", k = 0.0025)))
-        v <- sapfluxr::velocity(x)
-        v <- v[v$sensor_position == "outer", , drop = FALSE]
-        return(list(datetime = v$datetime, value = v$vh_cm_hr, signal = "sap_flow"))
-      }
-      if (type == "velocity") {
-        v <- data[data$sensor_position == "outer" & data$method == data$method[1], , drop = FALSE]
-        return(list(datetime = v$datetime, value = v$vh_raw_cm_hr, signal = "sap_flow"))
-      }
-      if (type == "weather") {
-        if ("air_temp_c" %in% names(data)) {
-          return(list(datetime = data$datetime, value = data$air_temp_c, signal = "air_temperature"))
-        }
-        if ("vpd_kpa" %in% names(data)) {
-          return(list(datetime = data$datetime, value = data$vpd_kpa, signal = "vpd"))
-        }
-        return(NULL)
-      }
-      if (kind == "dendrometer") {
-        return(list(datetime = data$datetime, value = data$value, signal = "dendrometer"))
-      }
-      NULL
-    }
-
-    shiny::observeEvent(input$estimate, {
-      s <- site()
-      if (is.null(s)) {
-        notify("Set the site location first.", "warning")
-        return()
-      }
-      sig <- tryCatch(clock_signal(drifted(), source_kind()), error = function(e) NULL)
-      if (is.null(sig)) {
-        notify("This kind of data has no daily cycle to check the clock against.", "warning")
-        return()
-      }
-      result <- shiny::withProgress(message = "Checking the clock", value = 0.5, capture_conditions(function() {
-        sapfluxr::estimate_clock_offset(sig$datetime, sig$value, s$latitude, s$longitude,
-                                        signal = sig$signal)
-      }))
-      if (!report_conditions(result)) return()
-      suggestion(result$value)
-      if (!isTRUE(result$value$inconclusive)) {
-        shiny::updateRadioButtons(session, "clock", selected = "other")
-        shiny::updateSliderInput(session, "offset", value = result$value$utc_offset)
-      }
-    })
-
-    output$profile <- shiny::renderPlot({
-      s <- site()
-      shiny::req(!is.null(raw()), !is.null(s), !is.null(applied_offset()))
-      sig <- tryCatch(clock_signal(prepared(), source_kind()), error = function(e) NULL)
-      shiny::validate(shiny::need(!is.null(sig), "No daily cycle to show for these data."))
-      daily_profile_plot(sig$datetime, sig$value, s$tz, s$longitude)
-    })
+    )
 
     output$summary <- shiny::renderText({
       shiny::req(raw())
-      d <- prepared()
+      d <- clock$aligned()
+      if (is.null(d)) {
+        if (is_series && is.null(unit())) return("Select a series above to see its summary.")
+        shiny::req(d)
+      }
       paste(source_summary(d, source_kind()), collapse = "\n")
     })
 
     shiny::reactive({
       if (is.null(raw())) return(NULL)
-      d <- prepared()
-      list(kind = source_kind(), data = d,
-           device_probe = if (identical(source_kind(), "velocity")) {
-             attr(selected(), "sapfluxr_device")$probe
-           })
+      d <- clock$aligned()
+      if (is.null(d)) return(NULL)
+      list(
+        kind = source_kind(),
+        data = d,
+        device_probe = if (identical(source_kind(), "velocity")) {
+          attr(selected(), "sapfluxr_device")$probe
+        }
+      )
     })
   })
-}
-
-#' Mean daily cycle with solar noon marked
-#'
-#' @param datetime POSIXct times (analysis time zone).
-#' @param value Signal values.
-#' @param tz Analysis time zone.
-#' @param longitude Site longitude.
-#' @return A ggplot.
-#' @keywords internal
-#' @noRd
-daily_profile_plot <- function(datetime, value, tz, longitude) {
-  ok <- !is.na(datetime) & !is.na(value)
-  hour <- as.numeric(format(datetime[ok], "%H", tz = tz)) +
-    as.numeric(format(datetime[ok], "%M", tz = tz)) / 60
-  bin <- floor(hour * 2) / 2
-  profile <- stats::aggregate(list(value = value[ok]), list(hour = bin), mean)
-  noon <- (12 + zone_offset_hours(tz) - longitude / 15) %% 24
-  ggplot2::ggplot(profile, ggplot2::aes(x = hour, y = value)) +
-    ggplot2::geom_line(colour = "#1B9E77", linewidth = 0.8) +
-    ggplot2::geom_vline(xintercept = noon, linetype = "dashed", colour = "grey40") +
-    ggplot2::scale_x_continuous(breaks = seq(0, 24, 3), limits = c(0, 24)) +
-    ggplot2::labs(x = "Hour of day (analysis time)", y = "Mean value",
-                  title = "Mean daily cycle",
-                  subtitle = "Dashed line: approximate solar noon at the site") +
-    ggplot2::theme_classic()
 }
 
 #' Text summary of an imported source
@@ -515,22 +859,108 @@ source_summary <- function(d, type) {
   if (type == "pulses") {
     lines <- c(lines,
                paste("Pulses:", length(unique(d$measurements$pulse_id))),
-               paste("Readings:", nrow(d$measurements)))
+               paste("Readings:", nrow(d$measurements)),
+               pulse_completeness_lines(d))
   } else if (type == "velocity") {
     lines <- c(lines, paste("Rows:", nrow(d)),
                paste("Methods:", paste(sort(unique(d$method)), collapse = ", ")),
-               paste("Sensors:", paste(unique(d$sensor_position), collapse = ", ")))
+               paste("Sensors:", paste(unique(d$sensor_position), collapse = ", ")),
+               completeness_lines(d$datetime, "Pulses"))
   } else if (type == "weather") {
     lines <- c(lines, paste("Rows:", nrow(d)),
-               paste("Columns:", paste(setdiff(names(d), "datetime"), collapse = ", ")))
+               paste("Columns:", paste(setdiff(names(d), "datetime"), collapse = ", ")),
+               completeness_lines(d$datetime, "Readings"))
   } else {
     lines <- c(lines, paste("Rows:", nrow(d)),
                paste("Series:", paste(unique(d$series), collapse = ", ")),
-               paste("Unit:", paste(unique(d$unit), collapse = ", ")))
+               paste("Unit:", paste(unique(d$unit), collapse = ", ")),
+               completeness_lines(d$datetime, "Readings"))
   }
   call <- attr(d, "sapfluxr_call")
   if (is.call(call)) {
     lines <- c(lines, "", "Recorded as:", paste(deparse(call, width.cutoff = 70), collapse = "\n"))
   }
   lines
+}
+
+#' Readable length of time
+#'
+#' @param sec Seconds.
+#' @return Character, for example `"30 min"` or `"1.5 h"`.
+#' @keywords internal
+#' @noRd
+format_duration <- function(sec) {
+  if (!is.finite(sec)) return("unknown")
+  if (sec < 60) return(paste(signif(sec, 3), "s"))
+  if (sec < 3600) return(paste(signif(sec / 60, 3), "min"))
+  if (sec < 86400) return(paste(signif(sec / 3600, 3), "h"))
+  paste(signif(sec / 86400, 3), "days")
+}
+
+#' Completeness lines from the times of a regular record
+#'
+#' The interval is the most common step between times; readings expected at
+#' that interval from the first time to the last are compared with those
+#' present. A gap is a step longer than 1.5 intervals.
+#'
+#' @param times Date-times of the record (repeats are counted once).
+#' @param what What one time is, for example `"Pulses"` or `"Readings"`.
+#' @return Character vector of summary lines (empty for fewer than 3 times).
+#' @keywords internal
+#' @noRd
+completeness_lines <- function(times, what = "Readings") {
+  t <- sort(unique(as.numeric(times[!is.na(times)])))
+  if (length(t) < 3L) return(character())
+  steps <- diff(t)
+  interval <- as.numeric(names(which.max(table(steps))))
+  if (!is.finite(interval) || interval <= 0) return(character())
+  expected <- round((t[length(t)] - t[1]) / interval) + 1
+  present <- length(t)
+  missing <- max(0, expected - present)
+  gap_steps <- steps[steps > 1.5 * interval]
+  c(
+    paste("Interval:", format_duration(interval)),
+    sprintf("%s expected: %s; recorded: %s; missing: %s (%.1f%% complete)",
+            what, format(expected, big.mark = ","), format(present, big.mark = ","),
+            format(missing, big.mark = ","), 100 * min(present, expected) / expected),
+    if (length(gap_steps) == 0L) {
+      "Gaps: none"
+    } else {
+      sprintf("Gaps: %d, the longest %s without %s", length(gap_steps),
+              format_duration(max(gap_steps) - interval), tolower(what))
+    }
+  )
+}
+
+#' Completeness lines for raw heat pulse data
+#'
+#' Uses the missing-pulse check sapfluxr makes on import, falling back to the
+#' pulse times when it is not there.
+#'
+#' @param d A `heat_pulse_data` object.
+#' @return Character vector of summary lines.
+#' @keywords internal
+#' @noRd
+pulse_completeness_lines <- function(d) {
+  gs <- d$gap_detection$summary
+  if (!is.list(gs) || is.null(gs$n_expected)) {
+    starts <- d$diagnostics$datetime
+    if (is.null(starts)) starts <- d$measurements$datetime
+    return(completeness_lines(starts, "Pulses"))
+  }
+  interval <- as.numeric(gs$expected_interval_hours) * 3600
+  report <- d$gap_detection$gap_report
+  n_gaps <- if (is.data.frame(report)) nrow(report) else 0L
+  c(
+    paste("Pulse interval:", format_duration(interval)),
+    sprintf("Pulses expected: %s; recorded: %s; missing: %s (%.1f%% complete)",
+            format(gs$n_expected, big.mark = ","), format(gs$n_actual, big.mark = ","),
+            format(gs$n_missing, big.mark = ","), as.numeric(gs$completeness_pct)),
+    if (n_gaps == 0L) {
+      "Gaps: none"
+    } else {
+      sprintf("Gaps: %d, the longest %s without pulses (%d missing)", n_gaps,
+              format_duration(max(report$n_missing) * interval), as.integer(max(report$n_missing)))
+    }
+  )
 }

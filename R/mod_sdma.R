@@ -13,47 +13,60 @@ mod_sdma_ui <- function(id) {
         title = "Settings",
         status = "primary",
         solidHeader = TRUE,
-        shiny::selectInput(
-          ns("secondary"),
-          "Secondary method",
-          choices = c("Automatic" = ""),
-          selected = ""
+        shiny::conditionalPanel(
+          condition = "output.applies == 'yes'",
+          ns = ns,
+          shiny::selectInput(
+            ns("secondary"),
+            label_help(
+              "Secondary method",
+              "The calibrated method used at high Peclet numbers. Only methods calibrated to HRM on the Calibration page are listed."
+            ),
+            choices = character(0)
+          ),
+          setting_numeric(
+            ns("threshold"), "Peclet threshold",
+            "Pulses with a Peclet number at or above this use the calibrated secondary method; those below keep HRM. HRM loses accuracy as the Peclet number passes about 1.",
+            min = 0, step = 0.1
+          ),
+          help_text(
+            "Pulses at or above the threshold use the calibrated secondary method; others keep HRM. A sensor whose secondary method was not calibrated keeps HRM throughout."
+          ),
+          shiny::actionButton(
+            ns("run"),
+            "Apply sDMA",
+            icon = shiny::icon("play"),
+            class = "btn-primary"
+          )
         ),
-        shiny::numericInput(
-          ns("threshold"),
-          "Peclet threshold (blank = default, 1)",
-          value = NA,
-          min = 0,
-          step = 0.1
-        ),
-        help_text(
-          "Pulses at or above the threshold use the calibrated secondary method; others keep HRM. A sensor whose secondary method was not calibrated keeps HRM throughout."
-        ),
-        shiny::actionButton(
-          ns("run"),
-          "Apply sDMA",
-          icon = shiny::icon("play"),
-          class = "btn-primary"
+        shiny::conditionalPanel(
+          condition = "output.applies != 'yes'",
+          ns = ns,
+          help_text("Nothing to set: this step does not apply to the analysis.")
         )
       )
     ),
     shiny::column(
       8,
       shiny::uiOutput(ns("banner")),
-      shinydashboard::box(
-        width = NULL,
-        title = "Velocity",
-        status = "info",
-        solidHeader = TRUE,
-        shiny::plotOutput(ns("plot"), height = "420px")
-      ),
-      shinydashboard::box(
-        width = NULL,
-        title = "Method used",
-        status = "info",
-        solidHeader = TRUE,
-        DT::DTOutput(ns("method_counts")),
-        shiny::uiOutput(ns("peclet_ui"))
+      shiny::conditionalPanel(
+        condition = "output.applies == 'yes'",
+        ns = ns,
+        shinydashboard::box(
+          width = NULL,
+          title = "Velocity",
+          status = "info",
+          solidHeader = TRUE,
+          shiny::plotOutput(ns("plot"), height = "420px")
+        ),
+        shinydashboard::box(
+          width = NULL,
+          title = "Method used",
+          status = "info",
+          solidHeader = TRUE,
+          DT::DTOutput(ns("method_counts")),
+          shiny::uiOutput(ns("peclet_ui"))
+        )
       )
     )
   )
@@ -71,10 +84,21 @@ mod_sdma_server <- function(id, project, status) {
     ns <- session$ns
 
     output$banner <- shiny::renderUI({
+      x <- project()
+      if ("sdma" %in% skipped_tabs(x)) {
+        return(not_needed_banner(x, "sDMA"))
+      }
       step_banner(step_state(status(), "apply_sdma"), "sDMA")
     })
 
-    shiny::observe({
+    output$applies <- shiny::renderText({
+      if ("sdma" %in% skipped_tabs(project())) "no" else "yes"
+    })
+    shiny::outputOptions(output, "applies", suspendWhenHidden = FALSE)
+
+    settings <- follow_settings(session, project, numeric = c(threshold = "sdma.peclet_threshold"))
+
+    calibrated_methods <- shiny::reactive({
       x <- project()
       cal_methods <- character(0)
       if (!is.null(x) && !is.null(x$calibration) && is.data.frame(x$calibration$fits)) {
@@ -84,9 +108,14 @@ mod_sdma_server <- function(id, project, status) {
           cal_methods <- sort(unique(as.character(fits$method[is_cal])))
         }
       }
-      choices <- c("Automatic" = "", stats::setNames(cal_methods, cal_methods))
+      cal_methods
+    })
+
+    shiny::observe({
+      cal_methods <- calibrated_methods()
+      choices <- stats::setNames(cal_methods, cal_methods)
       current <- shiny::isolate(input$secondary)
-      selected <- if (!is.null(current) && current %in% unname(choices)) current else ""
+      selected <- if (!is.null(current) && current %in% cal_methods) current else cal_methods[1]
       shiny::updateSelectInput(
         session,
         "secondary",
@@ -97,8 +126,9 @@ mod_sdma_server <- function(id, project, status) {
 
     shiny::observeEvent(input$run, {
       args <- list(
-        secondary = text_or_null(input$secondary),
-        threshold = num_or_null(input$threshold)
+        # With one calibrated method apply_sdma() picks it, so it is left out.
+        secondary = if (length(calibrated_methods()) > 1L) text_or_null(input$secondary) else NULL,
+        threshold = setting_arg(input$threshold, settings()$threshold)
       )
       run_step(project, "apply_sdma", args, label = "sDMA")
     })

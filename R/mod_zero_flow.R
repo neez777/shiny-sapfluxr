@@ -42,71 +42,62 @@ mod_zero_flow_ui <- function(id) {
             ),
             selected = c("velocity", "vpd")
           ),
-          shiny::selectInput(
-            ns("predawn_mode"),
-            "Predawn window mode",
-            choices = c(
-              "Default" = "",
-              "Fixed clock hours" = "static",
-              "Hours around dawn" = "dynamic"
-            )
+          setting_select(
+            ns("predawn_mode"), "Predawn window",
+            "Fixed clock hours judges the same hours every night. Hours around dawn moves the window with the sunrise, which suits long records where dawn shifts with the season (needs the site's latitude and longitude).",
+            choices = c("Fixed clock hours" = "static", "Hours around dawn" = "dynamic")
           ),
           shiny::fluidRow(
             shiny::column(
               6,
-              shiny::numericInput(
-                ns("window_start"),
-                "Window start (hours, blank = default)",
-                value = NA
+              setting_numeric(
+                ns("window_start"), "Start (hours)",
+                "Fixed clock hours: the first hour judged (2 = from 02:00). Hours around dawn: hours before dawn."
               )
             ),
             shiny::column(
               6,
-              shiny::numericInput(
-                ns("window_end"),
-                "Window end (hours, blank = default)",
-                value = NA
+              setting_numeric(
+                ns("window_end"), "End (hours)",
+                "Fixed clock hours: the hour the window ends, not included (6 = up to 05:59); the window may wrap midnight. Hours around dawn: hours after dawn."
               )
             )
           ),
-          shiny::numericInput(
-            ns("min_n_points"),
-            "Fewest points in window (blank = default)",
-            value = NA,
-            min = 1,
-            step = 1
+          setting_numeric(
+            ns("min_n_points"), "Fewest readings in the window",
+            "A night with fewer readings than this in the predawn window is not judged.",
+            min = 1, step = 1
           ),
-          shiny::numericInput(
-            ns("max_anchors"),
-            "Maximum zero-flow days (blank = default)",
-            value = NA,
-            min = 1,
-            step = 1
+          shiny::checkboxInput(ns("limit_anchors"), "Limit the number of zero-flow days", value = FALSE),
+          shiny::conditionalPanel(
+            condition = "input.limit_anchors",
+            ns = ns,
+            shiny::numericInput(
+              ns("max_anchors"),
+              label_help(
+                "Most zero-flow days",
+                "Keep at most this many of the nights that pass, those with the lowest predawn velocity first. Leave the box above unticked to keep every night that passes."
+              ),
+              value = 10, min = 1, step = 1
+            )
           )
         ),
         shiny::conditionalPanel(
           condition = "input.approach == 'stable' || input.approach == 'changepoint'",
           ns = ns,
-          shiny::numericInput(
-            ns("min_segment_days"),
-            "Minimum days between breaks (blank = default)",
-            value = NA,
-            min = 1,
-            step = 1
+          setting_numeric(
+            ns("min_segment_days"), "Fewest days between zero-flow days",
+            "Stable nights: selected days are at least this far apart, keeping those with the lowest predawn velocity first. Changepoints: the shortest segment between breaks.",
+            min = 1, step = 1
           )
         ),
         shiny::conditionalPanel(
           condition = "input.approach == 'changepoint'",
           ns = ns,
-          shiny::selectInput(
-            ns("penalty"),
-            "Penalty",
-            choices = c(
-              "Default" = "",
-              "MBIC" = "MBIC",
-              "BIC" = "BIC",
-              "AIC" = "AIC"
-            )
+          setting_select(
+            ns("penalty"), "Penalty",
+            "The PELT penalty for adding a changepoint. MBIC is the most cautious and finds the fewest breaks; AIC finds the most.",
+            choices = c("MBIC" = "MBIC", "BIC" = "BIC", "AIC" = "AIC")
           )
         ),
         shiny::conditionalPanel(
@@ -125,10 +116,9 @@ mod_zero_flow_ui <- function(id) {
             ns("cut_time"),
             "When the stem was cut (YYYY-MM-DD HH:MM, site standard time)"
           ),
-          shiny::numericInput(
-            ns("settle_hours"),
-            "Settling hours after cut (blank = default)",
-            value = NA,
+          setting_numeric(
+            ns("settle_hours"), "Settling time after the cut (hours)",
+            "Readings this long after the cut are left out while the trace settles; the offset is the mean velocity after that.",
             min = 0
           )
         ),
@@ -200,6 +190,34 @@ mod_zero_flow_server <- function(id, project, status) {
       help_text(desc)
     })
 
+    settings <- follow_settings(
+      session, project,
+      numeric = c(
+        window_start = "predawn.window[1]",
+        window_end = "predawn.window[2]",
+        min_n_points = "zero_flow.min_n_points",
+        min_segment_days = "zero_flow.min_segment_days",
+        settle_hours = "zero_flow.cut_stem_settle_hours"
+      ),
+      select = c(predawn_mode = "predawn.mode", penalty = "zero_flow.changepoint_penalty")
+    )
+    changed <- function(id) setting_arg(input[[id]], settings()[[id]])
+
+    # The window hours mean different things in the two modes, so switching
+    # mode starts the hours at the setting (same mode) or a typical window.
+    shiny::observeEvent(input$predawn_mode, {
+      d <- settings()
+      window <- if (identical(input$predawn_mode, d$predawn_mode)) {
+        c(d$window_start, d$window_end)
+      } else if (identical(input$predawn_mode, "dynamic")) {
+        c(4, 1)
+      } else {
+        c(2, 6)
+      }
+      shiny::updateNumericInput(session, "window_start", value = window[1])
+      shiny::updateNumericInput(session, "window_end", value = window[2])
+    }, ignoreInit = TRUE)
+
     shiny::observeEvent(input$run, {
       approach <- input$approach
       x <- project()
@@ -241,25 +259,23 @@ mod_zero_flow_server <- function(id, project, status) {
         }
         w_start <- num_or_null(input$window_start)
         w_end <- num_or_null(input$window_end)
-        if (xor(is.null(w_start), is.null(w_end))) {
-          notify(
-            "Enter both window start and end hours to override the default predawn window.",
-            type = "warning"
-          )
+        if (is.null(w_start) || is.null(w_end)) {
+          notify("Enter the start and end hours of the predawn window.", type = "error")
+          return()
         }
+        d <- settings()
+        mode <- input$predawn_mode %||% d$predawn_mode
+        window_changed <- !identical(mode, d$predawn_mode) ||
+          !is.null(setting_arg(c(w_start, w_end), c(d$window_start, d$window_end)))
         args$sources <- sources
-        args$predawn_mode <- text_or_null(input$predawn_mode)
-        args$predawn_window <- if (!is.null(w_start) && !is.null(w_end)) {
-          c(w_start, w_end)
-        } else {
-          NULL
-        }
-        args$min_n_points <- num_or_null(input$min_n_points)
-        args$min_segment_days <- num_or_null(input$min_segment_days)
-        args$max_anchors <- num_or_null(input$max_anchors)
+        args$predawn_mode <- changed("predawn_mode")
+        args$predawn_window <- if (window_changed) c(w_start, w_end) else NULL
+        args$min_n_points <- changed("min_n_points")
+        args$min_segment_days <- changed("min_segment_days")
+        args$max_anchors <- if (isTRUE(input$limit_anchors)) num_or_null(input$max_anchors) else NULL
       } else if (identical(approach, "changepoint")) {
-        args$min_segment_days <- num_or_null(input$min_segment_days)
-        args$penalty <- text_or_null(input$penalty)
+        args$min_segment_days <- changed("min_segment_days")
+        args$penalty <- changed("penalty")
       } else if (identical(approach, "manual")) {
         raw_dates <- text_or_null(input$dates)
         if (is.null(raw_dates)) {
@@ -301,7 +317,7 @@ mod_zero_flow_server <- function(id, project, status) {
           return()
         }
         args$cut_time <- cut_time
-        args$settle_hours <- num_or_null(input$settle_hours)
+        args$settle_hours <- changed("settle_hours")
       }
 
       run_step(project, "find_zero_flow", args, label = "Zero-flow detection")

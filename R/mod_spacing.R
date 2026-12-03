@@ -48,10 +48,9 @@ mod_spacing_ui <- function(id) {
         help_text(
           "Needle distances from Tmax needs raw temperature traces and an independently measured thermal diffusivity (k), and ignores the model."
         ),
-        shiny::numericInput(
-          ns("measurement_time"),
-          "Measurement time (s, blank = default)",
-          value = NA,
+        setting_numeric(
+          ns("measurement_time"), "Measurement time (s)",
+          "Time after the heat pulse at which the Burgess spacing coefficients are evaluated; normally the middle of the HRM window (60 to 100 s gives 80 s).",
           min = 0
         ),
         shiny::actionButton(
@@ -99,12 +98,17 @@ mod_spacing_server <- function(id, project, status) {
       step_banner(step_state(status(), "correct_spacing"), "Spacing correction")
     })
 
+    settings <- follow_settings(
+      session, project,
+      numeric = c(measurement_time = "burgess.default_midpoint_time_s")
+    )
+
     shiny::observeEvent(input$run, {
       args <- list(
         model = input$model,
         math = input$math,
         edge = if (identical(input$model, "gradient")) input$edge else NULL,
-        measurement_time = num_or_null(input$measurement_time)
+        measurement_time = setting_arg(input$measurement_time, settings()$measurement_time)
       )
       run_step(project, "correct_spacing", args, label = "Spacing correction")
     })

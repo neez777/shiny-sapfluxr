@@ -4,7 +4,7 @@
 
 direct_analysis <- function(site) {
   ex <- function(name) system.file("extdata", name, package = "sapfluxr")
-  pulses <- sapfluxr::apply_clock_offset(sapfluxr::read_heat_pulse(ex("Sample_HeatPulse_Data.txt")),
+  pulses <- sapfluxr::apply_clock_offset(sapfluxr::read_heat_pulse(ex("Sample_HeatPulse_Data.txt.gz")),
                                          utc_offset = 8, tz = site$tz)
   weather <- sapfluxr::apply_clock_offset(sapfluxr::read_weather(ex("Sample_Meteorological_Data.txt")),
                                           utc_offset = 8, tz = site$tz)
@@ -35,27 +35,35 @@ test_that("the example analysis runs through every page", {
     expect_identical(site_used$tz, sapfluxr::site_standard_tz("Australia/Perth"))
     settings_dir <<- session_dir(session)
 
-    session$setInputs(`heat_pulse-data_type` = "pulses", `heat_pulse-load_example` = 1)
+    session$setInputs(`heat_pulse-load_example` = 1)
     session$setInputs(`weather-load_example` = 1)
     expect_identical(heat_pulse()$kind, "pulses")
     expect_false(is.null(weather()$data))
     expect_identical(attr(weather()$data$datetime, "tzone"), site_used$tz)
 
-    session$setInputs(`setup-probe_source` = "preset", `setup-probe_preset` = "symmetrical",
-                      `setup-wood_source` = "tree", `setup-tree_id` = "jarrah_1")
-    session$setInputs(`setup-create` = 1)
+    session$setInputs(`probe-source` = "preset", `probe-preset` = "symmetrical",
+                      `wood-source` = "tree", `site-tree_id` = "jarrah_1")
+    # The analysis is built as soon as the data and the probe are there.
     expect_s3_class(project(), "sapflow")
+    expect_identical(project()$tree$tree_id, "jarrah_1")
     expect_identical(status()$done, rep(FALSE, nrow(status())))
 
     session$setInputs(`velocity-methods` = c("HRM", "MHR"), `velocity-smoothing` = "none",
                       `velocity-fill_missing` = TRUE, `velocity-run` = 1)
+    # Two methods from raw traces: calibration and sDMA apply.
+    expect_identical(skipped_tabs(project()), character())
+    expect_identical(output$`calibration-applies`, "yes")
     session$setInputs(`quality-flag_negative` = TRUE, `quality-check_position` = TRUE,
                       `quality-cross_sensor` = FALSE, `quality-run_flags` = 1)
     session$setInputs(`quality-reasons` = c("missing_pulse", "outlier", "rapid_change",
                                             "illogical_value"),
                       `quality-run_fill` = 1)
+    # Inputs as the browser fills them: at the analysis settings.
     session$setInputs(`zero_flow-approach` = "stable", `zero_flow-sources` = c("velocity", "vpd"),
-                      `zero_flow-add` = FALSE, `zero_flow-run` = 1)
+                      `zero_flow-predawn_mode` = "static", `zero_flow-window_start` = 2,
+                      `zero_flow-window_end` = 6, `zero_flow-min_n_points` = 4,
+                      `zero_flow-min_segment_days` = 7, `zero_flow-add` = FALSE,
+                      `zero_flow-run` = 1)
     session$setInputs(`spacing-model` = "segment", `spacing-math` = "burgess", `spacing-run` = 1)
     session$setInputs(`wound-math` = "linear", `wound-run` = 1)
     session$setInputs(`calibration-secondary` = "MHR", `calibration-threshold_mode` = "auto",
@@ -63,23 +71,37 @@ test_that("the example analysis runs through every page", {
     session$setInputs(`sdma-run` = 1)
     session$setInputs(`water_use-temperature` = "constant", `water_use-run_density` = 1)
     session$setInputs(`water_use-method` = "linear_decay", `water_use-sensors` = c("outer", "inner"),
-                      `water_use-run_integrate` = 1)
-    session$setInputs(`water_use-periods` = c("daily", "hourly"), `water_use-run_aggregate` = 1)
+                      `water_use-methods` = c("HRM", "MHR"), `water_use-run_integrate` = 1)
+    session$setInputs(`water_use-periods` = c("daily", "hourly"),
+                      `water_use-min_completeness` = 0, `water_use-run_aggregate` = 1)
+    # Values left at the settings stay out of the step calls (and the script).
+    expect_null(step_args(project(), "find_zero_flow")$predawn_window)
+    expect_null(step_args(project(), "find_zero_flow")$min_n_points)
+    expect_null(step_args(project(), "integrate_flux")$methods)
+    expect_null(step_args(project(), "aggregate_flux")$min_completeness)
 
     expect_true(all(status()$done[status()$step != "check_sensor_position"]))
     final <<- project()
 
     # Every page's outputs render without errors (validation messages are fine).
-    session$setInputs(`velocity-plot_methods` = c("HRM", "MHR"), `velocity-pulse_id` = 5,
+    session$setInputs(`velocity-plot_methods` = c("HRM", "MHR"), `velocity-pulse` = "5",
+                      `velocity-plot_layout` = "separate", `velocity-pulse_layout` = "together",
+                      `velocity-pulse_show` = c("baseline", "hrm", "peaks"),
                       `explore-column` = "vh_cm_hr", `explore-methods` = c("HRM", "MHR"),
                       `explore-sensors` = c("outer", "inner"), `explore-show_flags` = TRUE,
                       `explore-show_vpd` = TRUE, `water_use-plot_level` = "daily",
                       `export-table` = "daily")
     outputs <- c(
       "site-yaml_summary", "site-status",
-      "heat_pulse-summary", "heat_pulse-profile", "heat_pulse-clock_status",
-      "weather-summary", "weather-profile", "trim-plot", "trim-status",
-      "setup-inputs_summary", "setup-analysis", "setup-stale",
+      "heat_pulse-summary", "heat_pulse-detected", "heat_pulse-mapping_report",
+      "heat_pulse-clock-plot", "heat_pulse-clock-status",
+      "weather-summary", "weather-mapping_report", "weather-clock-plot", "weather-clock-status",
+      "trim-timeline", "trim-selection_summary", "trim-apply_status",
+      "probe-note", "probe-edited_note", "probe-diagram-side_plot",
+      "probe-diagram-cross_section_plot", "probe-diagram-assessment",
+      "wood-note", "wood-method1_calc", "wood-initial_wound", "wood-derived", "wood-edited_note",
+      "wood-diagram-side_plot", "wood-diagram-cross_section_plot", "wood-diagram-assessment",
+      "analysis_banner",
       "velocity-banner", "velocity-velocity_plot", "velocity-summary_table", "velocity-pulse_plot",
       "quality-flags_plot", "quality-flags_table", "quality-position_table",
       "zero_flow-zero_flow_plot", "zero_flow-anchors_table", "zero_flow-nights_table",
@@ -124,7 +146,8 @@ test_that("the example analysis runs through every page", {
   expect_true(file.exists(file.path(dir, "Sample_Wood_Config.yml")))
   # The sapfluxr the tests use: its source folder when loaded with load_all().
   sapfluxr_dir <- getNamespaceInfo("sapfluxr", "path")
-  from_source <- file.exists(file.path(sapfluxr_dir, "R"))
+  # (An installed package also has an R folder, but no .R files in it.)
+  from_source <- length(list.files(file.path(sapfluxr_dir, "R"), pattern = "\\.R$")) > 0L
   rerun <- callr::r(function(script, dir, pkg, from_source) {
     if (from_source) suppressMessages(pkgload::load_all(pkg, quiet = TRUE)) else library(sapfluxr)
     setwd(dir)

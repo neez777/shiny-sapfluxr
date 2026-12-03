@@ -15,7 +15,7 @@ step_banner <- function(state, step_label) {
     state$state,
     no_analysis = shiny::div(
       style = box_style("#fcf8e3", "#8a6d3b"), shiny::icon("info-circle"),
-      " Load your data and create the analysis on the Setup page first."
+      " Load the heat pulse data and choose the probe first: the analysis starts from them."
     ),
     done = shiny::div(
       style = box_style("#dff0d8", "#3c763d"), shiny::icon("check-circle"),
@@ -29,6 +29,40 @@ step_banner <- function(state, step_label) {
       style = box_style("#f2dede", "#a94442"), shiny::icon("ban"),
       sprintf(" %s can't run: %s", step_label, state$reason)
     )
+  )
+}
+
+#' Pages that do not apply to the analysis
+#'
+#' Calibration and sDMA need a second velocity method, so they do not apply
+#' when the analysis holds one method, for example HRM velocities from a
+#' logger or raw traces calculated with HRM only.
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return Character vector of tab names.
+#' @keywords internal
+#' @noRd
+skipped_tabs <- function(x) {
+  methods <- if (is.null(x)) character() else x$capabilities$methods
+  if (length(methods) == 1) c("calibration", "sdma") else character()
+}
+
+#' Banner for a page that does not apply to the analysis
+#'
+#' @param x A `sapflow` object.
+#' @param step_label Step name for the sentence.
+#' @return A `div`.
+#' @keywords internal
+#' @noRd
+not_needed_banner <- function(x, step_label) {
+  shiny::div(
+    style = paste("padding: 8px 12px; border-radius: 4px; margin-bottom: 12px;",
+                  "background: #eceff1; color: #455a64;"),
+    shiny::icon("minus-circle"),
+    sprintf(paste(" The analysis has one velocity method (%s), so %s does not apply:",
+                  "it needs a second method, such as MHR calculated from raw temperature",
+                  "traces. Carry on to the Water use page."),
+            x$capabilities$methods, step_label)
   )
 }
 

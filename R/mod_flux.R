@@ -16,7 +16,10 @@ mod_flux_ui <- function(id) {
         solidHeader = TRUE,
         shiny::radioButtons(
           ns("temperature"),
-          "Wood temperature for Z",
+          label_help(
+            "Wood temperature for Z",
+            "Z converts heat velocity to sap flux density and depends a little on wood temperature (Becker and Edwards 1999). Constant uses the factor already in the wood properties; fixed evaluates it at the temperature you give; pre-pulse evaluates it for each pulse from the wood temperature measured before the pulse."
+          ),
           choices = c(
             "Constant (from the wood properties)" = "constant",
             "Fixed wood temperature" = "static",
@@ -63,26 +66,32 @@ mod_flux_ui <- function(id) {
         help_text("Leave out a sensor that has failed or sits in heartwood."),
         shiny::checkboxGroupInput(
           ns("methods"),
-          "Methods (none ticked = all with values)",
+          label_help(
+            "Methods",
+            "Every method is ticked to start with. A method with no sap flux density values (for example Tmax when flow was too slow) is left out of the totals rather than shown as zero."
+          ),
           choices = character(0),
           selected = character(0)
         ),
-        shiny::tags$h5("Tree dimensions (blank = from the wood properties)"),
-        shiny::numericInput(ns("dbh"), "DBH (cm)", value = NA),
+        shiny::tags$h5(label_help(
+          "Tree dimensions",
+          "The boxes start at the tree measurements in the wood properties. Change one to override it for this run: only changed values are written into the script. A box left empty has no measurement and must be filled in."
+        )),
+        shiny::numericInput(ns("dbh"), "DBH (cm)", value = NA, min = 0),
         shiny::numericInput(
           ns("bark_thickness_dbh"),
-          "Bark thickness at DBH (cm)",
-          value = NA
+          label_help("Bark thickness at DBH (cm)", "Full, unshaved bark where the DBH was measured."),
+          value = NA, min = 0
         ),
         shiny::numericInput(
           ns("bark_thickness_probe"),
-          "Bark thickness at probe (cm)",
-          value = NA
+          label_help("Bark thickness at probe (cm)", "Bark left at the probe site after shaving; no more than the bark at DBH."),
+          value = NA, min = 0
         ),
         shiny::numericInput(
           ns("sapwood_thickness"),
-          "Sapwood thickness (cm)",
-          value = NA
+          label_help("Sapwood thickness (cm)", "From the cambium (inner bark) to the sapwood-heartwood boundary; bark not included."),
+          value = NA, min = 0
         ),
         shiny::actionButton(
           ns("run_integrate"),
@@ -104,8 +113,11 @@ mod_flux_ui <- function(id) {
         ),
         shiny::numericInput(
           ns("min_completeness"),
-          "Minimum completeness (0-1, blank = keep all)",
-          value = NA,
+          label_help(
+            "Minimum completeness (0-1)",
+            "Totals for periods with a smaller share of their readings than this are set to missing. 0 (the default) keeps every period; 0.9 keeps periods with at least 90% of their readings."
+          ),
+          value = 0,
           min = 0,
           max = 1,
           step = 0.05
@@ -179,17 +191,36 @@ mod_flux_server <- function(id, project, status) {
       step_banner(step_state(status(), "aggregate_flux"), "Aggregation")
     )
 
+    # Every method starts ticked; methods ticked before stay as they were.
+    shown_methods <- shiny::reactiveVal(character(0))
     shiny::observe({
       x <- project()
       methods <- analysis_methods(x)$methods
       current <- shiny::isolate(input$methods)
-      selected <- intersect(current, methods)
+      added <- setdiff(methods, shiny::isolate(shown_methods()))
+      selected <- union(intersect(current, methods), added)
+      shown_methods(methods)
       shiny::updateCheckboxGroupInput(
         session,
         "methods",
         choices = methods,
         selected = selected
       )
+    })
+
+    # Tree dimensions start at the wood properties' tree measurements.
+    # Updated only when the measurements change, so typed values survive the
+    # other steps being run.
+    measured <- shiny::reactive(tree_dimensions(project()))
+    shown_measured <- shiny::reactiveVal(list())
+    shiny::observe({
+      m <- measured()
+      old <- shiny::isolate(shown_measured())
+      for (id in names(m)) {
+        if (identical(m[[id]], old[[id]]) && id %in% names(old)) next
+        shiny::updateNumericInput(session, id, value = if (is.null(m[[id]])) NA else m[[id]])
+      }
+      shown_measured(m)
     })
 
     shiny::observeEvent(input$run_density, {
@@ -212,17 +243,20 @@ mod_flux_server <- function(id, project, status) {
         return()
       }
 
-      geom_raw <- list(
-        dbh = num_or_null(input$dbh),
-        bark_thickness_dbh = num_or_null(input$bark_thickness_dbh),
-        bark_thickness_probe = num_or_null(input$bark_thickness_probe),
-        sapwood_thickness = num_or_null(input$sapwood_thickness)
-      )
+      measured <- tree_dimensions(project())
+      geom_raw <- lapply(stats::setNames(names(measured), names(measured)), function(id) {
+        setting_arg(input[[id]], measured[[id]])
+      })
       geom <- Filter(Negate(is.null), geom_raw)
       geometry <- if (length(geom) > 0L) geom else NULL
 
       selected_methods <- input$methods
       if (length(selected_methods) == 0L) {
+        notify("Select at least one method to integrate.", type = "warning")
+        return()
+      }
+      # All ticked: leave it to integrate_flux(), which skips methods without values.
+      if (setequal(selected_methods, analysis_methods(project())$methods)) {
         selected_methods <- NULL
       }
 
@@ -244,7 +278,7 @@ mod_flux_server <- function(id, project, status) {
 
       args <- list(
         periods = selected_periods,
-        min_completeness = num_or_null(input$min_completeness)
+        min_completeness = setting_arg(input$min_completeness, 0)
       )
       run_step(project, "aggregate_flux", args, label = "Aggregation")
     })
@@ -312,5 +346,21 @@ mod_flux_server <- function(id, project, status) {
       )
       app_table(x$flux$areas$rings)
     })
+  })
+}
+
+#' Tree dimensions from the wood properties
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return Named list (`dbh`, `bark_thickness_dbh`, `bark_thickness_probe`,
+#'   `sapwood_thickness`, cm); entries without a measurement are `NULL`.
+#' @keywords internal
+#' @noRd
+tree_dimensions <- function(x) {
+  ids <- c("dbh", "bark_thickness_dbh", "bark_thickness_probe", "sapwood_thickness")
+  tm <- if (!is.null(x) && !is.null(x$tree$wood)) x$tree$wood$tree_measurements else NULL
+  lapply(stats::setNames(ids, ids), function(id) {
+    value <- if (is.list(tm)) tm[[id]] else NULL
+    if (is.numeric(value) && length(value) == 1L && is.finite(value)) value else NULL
   })
 }

@@ -2,7 +2,8 @@
 #'
 #' The site location gives the analysis time zone: the local standard time of
 #' the site (no daylight saving), used for every data source. An optional
-#' tree/wood YAML fills in the location and is offered on the Setup page.
+#' tree/wood YAML fills in the location and the Wood and tree page. The tree
+#' name is used in the analysis, its file names and the exported script.
 #'
 #' @param id Module id.
 #' @return UI.
@@ -14,10 +15,13 @@ mod_site_ui <- function(id) {
     shiny::column(
       5,
       shinydashboard::box(
-        width = NULL, title = "Tree configuration file (optional)",
+        width = NULL, title = "Tree",
         status = "primary", solidHeader = TRUE,
+        shiny::textInput(ns("tree_id"), "Tree name", value = "tree"),
+        help_text("The name is used for the analysis, its files and the script."),
+        shiny::tags$label("Tree configuration file (optional)"),
         help_text("A tree/wood YAML fills in the site location here and the tree",
-                  "measurements on the Setup page. Or skip this and set the location below."),
+                  "measurements on the Wood and tree page. Or skip this and set the location below."),
         shiny::fileInput(ns("yaml_file"), NULL, accept = c(".yml", ".yaml"),
                          placeholder = "No YAML selected"),
         shiny::div(class = "demo-only", style = "margin-bottom: 10px;",
@@ -58,7 +62,7 @@ mod_site_ui <- function(id) {
 #' @return List of reactives: `site` (`NULL` or list with `latitude`,
 #'   `longitude`, `timezone` and `tz`, the analysis zone) and `tree_yaml`
 #'   (`NULL` or list with `path`, `name` and `file`, the name recorded in the
-#'   script).
+#'   script) and `tree_id` (the tree name).
 #' @keywords internal
 #' @noRd
 mod_site_server <- function(id, demo = shiny::reactive(FALSE)) {
@@ -152,7 +156,7 @@ mod_site_server <- function(id, demo = shiny::reactive(FALSE)) {
                                  val(tm$dbh), val(tm$sapwood_thickness),
                                  val(tm$bark_thickness_dbh), val(tm$bark_thickness_probe)))
         ),
-        "Its wood and tree settings are offered on the Setup page."
+        "Its wood and tree settings are used on the Wood and tree page."
       )
     })
 
@@ -174,7 +178,9 @@ mod_site_server <- function(id, demo = shiny::reactive(FALSE)) {
       )
     })
 
-    list(site = site, tree_yaml = tree_yaml)
+    tree_id <- shiny::reactive(text_or_null(input$tree_id) %||% "tree")
+
+    list(site = site, tree_yaml = tree_yaml, tree_id = tree_id)
   })
 }
 

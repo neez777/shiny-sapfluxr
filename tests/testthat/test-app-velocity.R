@@ -12,15 +12,25 @@ test_that("logger velocities run through the pages that apply", {
     expect_true(is.data.frame(hp$data))
     expect_identical(as.character(attr(hp$data, "sapfluxr_call")[[1]]), "apply_clock_offset")
 
-    session$setInputs(`setup-probe_source` = "preset", `setup-probe_preset` = "symmetrical",
-                      `setup-wood_source` = "tree", `setup-tree_id` = "sfm1")
-    session$setInputs(`setup-create` = 1)
+    session$setInputs(`probe-source` = "preset", `probe-preset` = "symmetrical",
+                      `wood-source` = "tree", `site-tree_id` = "sfm1")
     x <- project()
     expect_identical(x$capabilities$input_type, "velocity")
 
     cal <- step_state(status(), "calibrate_methods")
     expect_identical(cal$state, "blocked")
     expect_match(cal$reason, "two velocity methods")
+
+    # HRM only: no other method can be calculated or recalculated, and the
+    # calibration and sDMA pages say they do not apply and hide their settings.
+    expect_identical(analysis_methods(x)$methods, "HRM")
+    expect_identical(logger_ratio_methods(x), "HRM")
+    expect_identical(output$`velocity-ratio_methods`, "HRM")
+    expect_identical(skipped_tabs(x), c("calibration", "sdma"))
+    expect_identical(output$`calibration-applies`, "no")
+    expect_identical(output$`sdma-applies`, "no")
+    expect_match(output$`calibration-banner`$html, "does not apply", fixed = TRUE)
+    expect_match(output$`sdma-banner`$html, "does not apply", fixed = TRUE)
 
     session$setInputs(`quality-flag_negative` = TRUE, `quality-check_position` = FALSE,
                       `quality-cross_sensor` = FALSE, `quality-run_flags` = 1)
@@ -33,5 +43,129 @@ test_that("logger velocities run through the pages that apply", {
     script <- app_script(project(), session_dir(session))
     expect_true(any(grepl('system.file("extdata", "Sample_SFM1_Summary.csv"', script, fixed = TRUE)))
     expect_false(any(grepl("calibrate_methods", script, fixed = TRUE)))
+  })
+})
+
+test_that("logger velocities need no calculating, and k comes from the settings", {
+  skip_on_cran()
+  shiny::testServer(app_server, {
+    session$setInputs(demo_mode = TRUE, `site-load_example` = 1)
+    session$setInputs(`heat_pulse-data_type` = "velocity", `heat_pulse-preset` = "auto",
+                      `heat_pulse-load_example_velocity` = 1)
+    x <- project()
+    expect_identical(x$capabilities$input_type, "velocity")
+    expect_identical(output$`velocity-input_kind`, "velocity")
+
+    d <- velocity_defaults(x)
+    expect_equal(d$k, x$tree$wood$derived_properties$thermal_diffusivity_actual_cm2_s)
+    expect_match(d$k_source, "Measured")
+    expect_true(is.numeric(d$device_k))
+    expect_equal(d$spacing, x$tree$device$probe_spacing)
+    expect_match(output$`velocity-banner`$html, "nothing", fixed = TRUE)
+
+    # Recalculating with the k shown (the wood's) leaves k out of the call.
+    session$setInputs(`velocity-recalc` = TRUE, `velocity-k` = d$k,
+                      `velocity-probe_spacing` = d$spacing, `velocity-run` = 1)
+    expect_true("calc_velocity" %in% sapfluxr::steps(project())$step)
+    expect_null(step_args(project(), "calc_velocity")$k)
+  })
+})
+
+test_that("a settings input is passed only when it differs from the setting", {
+  expect_null(setting_arg(0.0025, 0.0025))
+  expect_equal(setting_arg(0.0027, 0.0025), 0.0027)
+  expect_equal(setting_arg(0.0027, NULL), 0.0027)
+  expect_null(setting_arg(NULL, 0.0025))
+  expect_null(setting_arg(NA, 11))
+  expect_null(setting_arg("mean_30s", "mean_30s"))
+  expect_identical(setting_arg("mean_3s", "mean_30s"), "mean_3s")
+  expect_null(setting_arg(11L, 11))
+})
+
+test_that("the velocity page starts at the settings and follows the chosen pulse", {
+  skip_on_cran()
+  hp <- sapfluxr::example_heat_pulse
+  x <- sapfluxr::sapflow(pulses = hp, probe = "symmetrical", wood = "eucalyptus",
+                         site = list(tz = "UTC"))
+  project <- shiny::reactiveVal(x)
+  shiny::testServer(mod_velocity_server, args = list(
+    project = project, status = shiny::reactive(sapfluxr::pipeline_status(project()))
+  ), {
+    # Settings come from the analysis settings, not blanks.
+    expect_identical(settings()$baseline, "mean_30s")
+    expect_equal(settings()$sg_window, 11)
+    expect_equal(settings()$sg_order, 3)
+
+    # Left at the settings, nothing is passed; a changed baseline is.
+    session$setInputs(methods = c("HRM", "MHR"), baseline = "mean_30s", smoothing = "none",
+                      fill_missing = TRUE, k = NA, probe_spacing = NA, run = 1)
+    expect_null(step_args(project(), "calc_velocity")$baseline)
+    session$setInputs(baseline = "mean_3s", run = 2)
+    expect_identical(step_args(project(), "calc_velocity")$baseline, "mean_3s")
+
+    # The picker lists every pulse by time; choosing one shows its trace with
+    # the windows and peaks the calculation recorded.
+    tab <- pulse_table()
+    expect_identical(tab$label[1], "2024-11-01 00:00 (pulse 1)")
+    session$setInputs(pulse = as.character(tab$pulse_id[40]))
+    expect_identical(selected_pulse(), tab$pulse_id[40])
+    df <- pulse_data()
+    expect_identical(attr(df, "baseline_method"), "mean_3s")
+    expect_true(all(c("Pre-pulse baseline", "HRM") %in% attr(df, "windows")$window))
+    # One peak per thermistor: MHR and Tmax share the downstream peak, so
+    # the legend has a downstream and an upstream peak and nothing per method.
+    m <- attr(df, "markers")
+    expect_setequal(m$label, c("Downstream peak", "Upstream peak"))
+    expect_equal(nrow(m), nrow(unique(m[c("sensor_position", "direction")])))
+    b <- plotly::plotly_build(pulse_plotly(df, "separate", "peaks"))
+    peak_names <- unique(vapply(b$x$data, function(tr) tr$name %||% "", ""))
+    expect_false(any(grepl("MHR|Tmax", peak_names)))
+
+    # Smoothed (SG) peaks are drawn under their own overlay only.
+    m_sg <- m
+    m_sg$smoothing <- "sg"
+    m_sg$label <- paste(m_sg$label, "(SG)")
+    m_sg$time_s <- m_sg$time_s + 0.4
+    df_sg <- df
+    attr(df_sg, "markers") <- rbind(m, m_sg)
+    trace_names <- function(show) {
+      b <- plotly::plotly_build(pulse_plotly(df_sg, "separate", show))
+      unique(vapply(b$x$data, function(tr) tr$name %||% "", ""))
+    }
+    expect_false(any(grepl("SG", trace_names("peaks"))))
+    expect_true(all(c("Downstream peak (SG)", "Upstream peak (SG)") %in%
+                      trace_names("peaks_sg")))
+    expect_false(any(c("Downstream peak", "Upstream peak") %in% trace_names("peaks_sg")))
+    expect_false("peaks_sg" %in% pulse_show_choices(FALSE))
+    expect_true("peaks_sg" %in% pulse_show_choices(TRUE))
+
+    session$setInputs(next_pulse = 1)
+    expect_identical(selected_pulse(), tab$pulse_id[41])
+    session$setInputs(prev_pulse = 1)
+    expect_identical(selected_pulse(), tab$pulse_id[40])
+
+    session$setInputs(plot_methods = c("HRM", "MHR"), plot_layout = "separate",
+                      pulse_layout = "together", pulse_show = c("baseline", "peaks"))
+    expect_s3_class(velocity_plotly(plotted(), "separate", source = "s"), "plotly")
+    expect_s3_class(pulse_plotly(df, "together", c("baseline", "peaks")), "plotly")
+
+    # One sensor alone: a single panel with only that sensor's data (the
+    # outer and inner plots together hold the separate-panel plot's points).
+    n_points <- function(p) sum(vapply(plotly::plotly_build(p)$x$data,
+                                       function(tr) length(tr$x), 1L))
+    counts <- c()
+    for (s in c("outer", "inner")) {
+      b <- plotly::plotly_build(velocity_plotly(plotted(), s, source = "s"))
+      expect_false("yaxis2" %in% names(b$x$layout))
+      expect_identical(vapply(b$x$layout$annotations, `[[`, "", "text"),
+                       paste(tools::toTitleCase(s), "sensor"))
+      counts[s] <- n_points(velocity_plotly(plotted(), s, source = "s"))
+      pb <- plotly::plotly_build(pulse_plotly(df, s))
+      expect_false("yaxis2" %in% names(pb$x$layout))
+      expect_true(paste(tools::toTitleCase(s), "sensor") %in%
+                    vapply(pb$x$layout$annotations, `[[`, "", "text"))
+    }
+    expect_true(all(counts > 0))
+    expect_equal(sum(counts), n_points(velocity_plotly(plotted(), "separate", source = "s")))
   })
 })

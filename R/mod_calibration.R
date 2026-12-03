@@ -13,100 +13,102 @@ mod_calibration_ui <- function(id) {
         title = "Settings",
         status = "primary",
         solidHeader = TRUE,
-        shiny::checkboxGroupInput(
-          ns("secondary"),
-          "Methods to calibrate to HRM",
-          choices = character(0),
-          selected = character(0)
-        ),
-        shiny::uiOutput(ns("no_secondary_note")),
-        shiny::radioButtons(
-          ns("threshold_mode"),
-          "Threshold",
-          choices = c(
-            "Estimate from segmented regression" = "auto",
-            "Set a threshold" = "manual"
-          ),
-          selected = "auto"
-        ),
         shiny::conditionalPanel(
-          condition = "input.threshold_mode == 'manual'",
+          condition = "output.applies == 'yes'",
           ns = ns,
-          shiny::numericInput(
-            ns("threshold"),
-            "Threshold velocity (cm/hr)",
-            value = NA,
-            min = 0
+          shiny::checkboxGroupInput(
+            ns("secondary"),
+            "Methods to calibrate to HRM",
+            choices = character(0),
+            selected = character(0)
+          ),
+          shiny::radioButtons(
+            ns("threshold_mode"),
+            label_help(
+              "Threshold",
+              "The velocity below which HRM is reliable and the secondary method is calibrated against it. Estimating finds it for each sensor and method as the breakpoint of a segmented regression; setting one applies your value to all of them."
+            ),
+            choices = c(
+              "Estimate from segmented regression" = "auto",
+              "Set a threshold" = "manual"
+            ),
+            selected = "auto"
+          ),
+          shiny::conditionalPanel(
+            condition = "input.threshold_mode == 'manual'",
+            ns = ns,
+            setting_numeric(
+              ns("threshold"), "Threshold velocity (cm/hr)",
+              "The upper limit of the handover window for every sensor and method. It starts at the fallback threshold used when no breakpoint can be found.",
+              min = 0
+            )
+          ),
+          shiny::conditionalPanel(
+            condition = "input.threshold_mode == 'auto'",
+            ns = ns,
+            setting_select(
+              ns("regression"), "Breakpoint regression",
+              "Segmented fits two straight lines and takes the break between them. Enhanced also checks the residuals after the break for curvature and fits a curved second segment when it finds it.",
+              choices = c("Segmented" = "segmented", "Enhanced" = "enhanced")
+            )
+          ),
+          setting_numeric(
+            ns("handover_pct"), "Handover window (proportion, 0-1)",
+            "The share of the range below the threshold used for the calibration fit: 1 uses everything from 0 to the threshold, 0.5 only the upper half.",
+            min = 0, max = 1, step = 0.05
+          ),
+          setting_select(
+            ns("fit"), "Calibration model",
+            "Linear or quadratic relation between the secondary method and HRM in the handover window. Automatic fits both and keeps the quadratic only when it raises R2 by more than 0.02.",
+            choices = c("Automatic" = "auto", "Linear" = "linear", "Quadratic" = "quadratic")
+          ),
+          setting_numeric(
+            ns("min_points"), "Fewest points in the handover window",
+            "A sensor and method with fewer paired readings than this in the handover window are left uncalibrated.",
+            min = 1, step = 1
+          ),
+          shiny::checkboxInput(
+            ns("check_flow"),
+            "Leave a sensor uncalibrated when it shows no daily flow",
+            value = TRUE
+          ),
+          shiny::actionButton(
+            ns("run"),
+            "Calibrate",
+            icon = shiny::icon("play"),
+            class = "btn-primary"
           )
         ),
-        shiny::selectInput(
-          ns("regression"),
-          "Breakpoint regression",
-          choices = c(
-            "Default" = "",
-            "Segmented" = "segmented",
-            "Enhanced" = "enhanced"
-          ),
-          selected = ""
-        ),
-        shiny::numericInput(
-          ns("handover_pct"),
-          "Handover window proportion (0-1, blank = default)",
-          value = NA,
-          min = 0,
-          max = 1,
-          step = 0.05
-        ),
-        shiny::selectInput(
-          ns("fit"),
-          "Calibration model",
-          choices = c(
-            "Default" = "",
-            "Automatic" = "auto",
-            "Linear" = "linear",
-            "Quadratic" = "quadratic"
-          ),
-          selected = ""
-        ),
-        shiny::numericInput(
-          ns("min_points"),
-          "Minimum points in handover window (blank = default)",
-          value = NA,
-          min = 1,
-          step = 1
-        ),
-        shiny::checkboxInput(
-          ns("check_flow"),
-          "Leave a sensor uncalibrated when it shows no daily flow",
-          value = TRUE
-        ),
-        shiny::actionButton(
-          ns("run"),
-          "Calibrate",
-          icon = shiny::icon("play"),
-          class = "btn-primary"
+        shiny::conditionalPanel(
+          condition = "output.applies != 'yes'",
+          ns = ns,
+          help_text("Nothing to set: this step does not apply to the analysis.")
         )
       )
     ),
     shiny::column(
       8,
       shiny::uiOutput(ns("banner")),
-      shinydashboard::box(
-        width = NULL,
-        title = "Fits",
-        status = "info",
-        solidHeader = TRUE,
-        DT::DTOutput(ns("fits")),
-        help_text(
-          "Reason \"no_daily_flow\" means the sensor's HRM trace shows no clear daily cycle (for example an inner sensor in heartwood), so a fit would describe noise."
+      shiny::conditionalPanel(
+        condition = "output.applies == 'yes'",
+        ns = ns,
+        shinydashboard::box(
+          width = NULL,
+          title = "Fits",
+          status = "info",
+          solidHeader = TRUE,
+          DT::DTOutput(ns("fits")),
+          help_text(
+            "Reason \"no_daily_flow\" means the sensor's HRM trace shows no clear daily cycle (for example an inner sensor in heartwood), so a fit would describe noise."
+          )
+        ),
+        shinydashboard::box(
+          width = NULL,
+          title = "Calibration",
+          status = "info",
+          solidHeader = TRUE,
+          shiny::plotOutput(ns("plot"), height = "480px")
         )
-      ),
-      shinydashboard::box(
-        width = NULL,
-        title = "Calibration",
-        status = "info",
-        solidHeader = TRUE,
-        shiny::plotOutput(ns("plot"), height = "480px")
       )
     )
   )
@@ -122,8 +124,17 @@ mod_calibration_ui <- function(id) {
 mod_calibration_server <- function(id, project, status) {
   shiny::moduleServer(id, function(input, output, session) {
     output$banner <- shiny::renderUI({
+      x <- project()
+      if ("calibration" %in% skipped_tabs(x)) {
+        return(not_needed_banner(x, "calibration"))
+      }
       step_banner(step_state(status(), "calibrate_methods"), "Calibration")
     })
+
+    output$applies <- shiny::renderText({
+      if ("calibration" %in% skipped_tabs(project())) "no" else "yes"
+    })
+    shiny::outputOptions(output, "applies", suspendWhenHidden = FALSE)
 
     shiny::observe({
       x <- project()
@@ -139,34 +150,34 @@ mod_calibration_server <- function(id, project, status) {
       )
     })
 
-    output$no_secondary_note <- shiny::renderUI({
-      x <- project()
-      if (is.null(x)) {
-        return(NULL)
-      }
-      all_methods <- analysis_methods(x)$methods
-      sec_methods <- setdiff(all_methods, "HRM")
-      if (length(all_methods) > 0 && length(sec_methods) == 0) {
-        help_text("Only HRM is present, so calibration is not needed.")
-      }
-    })
+    settings <- follow_settings(
+      session, project,
+      numeric = c(
+        threshold = "calibration.fallback_threshold_cm_hr",
+        handover_pct = "calibration.handover_pct",
+        min_points = "calibration.min_points"
+      ),
+      select = c(regression = "calibration.regression", fit = "calibration.fit")
+    )
+    changed <- function(id) setting_arg(input[[id]], settings()[[id]])
 
     shiny::observeEvent(input$run, {
       sec <- input$secondary
       if (length(sec) == 0) {
         sec <- NULL
       }
+      manual <- identical(input$threshold_mode, "manual")
+      if (manual && is.null(num_or_null(input$threshold))) {
+        notify("Enter the threshold velocity (cm/hr).", type = "error")
+        return()
+      }
       args <- list(
         secondary = sec,
-        threshold = if (identical(input$threshold_mode, "manual")) {
-          num_or_null(input$threshold)
-        } else {
-          NULL
-        },
-        regression = text_or_null(input$regression),
-        handover_pct = num_or_null(input$handover_pct),
-        fit = text_or_null(input$fit),
-        min_points = num_or_null(input$min_points),
+        threshold = if (manual) num_or_null(input$threshold) else NULL,
+        regression = if (manual) NULL else changed("regression"),
+        handover_pct = changed("handover_pct"),
+        fit = changed("fit"),
+        min_points = changed("min_points"),
         check_flow = isTRUE(input$check_flow)
       )
       run_step(project, "calibrate_methods", args, label = "Calibration")

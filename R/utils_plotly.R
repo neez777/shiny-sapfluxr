@@ -1,0 +1,512 @@
+# Shared plotly helpers for the interactive velocity and pulse-trace plots.
+# Drafted by the Antigravity CLI from a spec and reviewed.
+
+#' Assign stable hex colours to heat-pulse velocity methods
+#'
+#' Maps known heat-pulse calculation methods to fixed hex colours across plots.
+#' Savitzky-Golay variants (ending in `"_SG"`) inherit their base method colour,
+#' and any unrecognised methods are assigned colours from a fixed fallback
+#' palette in order of appearance.
+#'
+#' @param methods Character vector of method names.
+#' @return A named character vector of hex colour strings matching `methods`.
+#' @keywords internal
+#' @noRd
+method_colours <- function(methods) {
+  methods <- as.character(methods)
+  if (length(methods) == 0L) {
+    return(stats::setNames(character(0), character(0)))
+  }
+
+  known <- c(
+    HRM = "#1B9E77",
+    MHR = "#D95F02",
+    Tmax_Coh = "#7570B3",
+    Tmax_Klu = "#E7298A"
+  )
+  fallback <- c("#66A61E", "#E6AB02", "#A6761D", "#666666")
+
+  base <- sub("_SG$", "", methods)
+  unknown <- unique(base[!is.na(base) & !(base %in% names(known))])
+  if (length(unknown) > 0L) {
+    extra <- stats::setNames(
+      fallback[(seq_along(unknown) - 1L) %% length(fallback) + 1L],
+      unknown
+    )
+    known <- c(known, extra)
+  }
+
+  stats::setNames(unname(known[base]), methods)
+}
+
+#' Apply standard modebar configuration to a plotly widget
+#'
+#' @param p A plotly object.
+#' @param filename Character string used as the default PNG export filename.
+#' @return The configured plotly object.
+#' @keywords internal
+#' @noRd
+plotly_config <- function(p, filename) {
+  plotly::config(
+    p,
+    displaylogo = FALSE,
+    modeBarButtonsToRemove = c("lasso2d", "select2d", "autoScale2d"),
+    toImageButtonOptions = list(
+      format = "png",
+      filename = filename,
+      scale = 2
+    )
+  )
+}
+
+#' Build an interactive heat-velocity time-series plot
+#'
+#' Draws heat-pulse velocity traces by calculation method and radial sensor
+#' position, either combined into one panel or stacked into separate sensor
+#' panels, with click events registered for pulse inspection.
+#'
+#' @param d Data frame with columns `datetime` (`POSIXct`), `pulse_id`,
+#'   `method`, `sensor_position` (`"outer"`/`"inner"`), `value` (numeric), and
+#'   `quality_flag`.
+#' @param layout Character string: `"together"` for a single panel,
+#'   `"separate"` for one stacked panel per sensor present, or `"outer"` /
+#'   `"inner"` for that sensor alone.
+#' @param source Character string identifying the plotly event source.
+#' @param selected_time Optional `POSIXct` timestamp to mark with a vertical
+#'   dashed line across every panel.
+#' @param y_title Character string for the y-axis title.
+#' @param filename Character string for the PNG export filename.
+#' @return A plotly object with click events registered.
+#' @keywords internal
+#' @noRd
+velocity_plotly <- function(
+  d,
+  layout = c("together", "separate", "outer", "inner"),
+  source,
+  selected_time = NULL,
+  y_title = "Heat velocity (cm/hr)",
+  filename = "velocity"
+) {
+  layout <- match.arg(layout)
+  # One sensor alone is a separate-panel plot with a single panel.
+  if (layout %in% c("outer", "inner")) {
+    if (is.data.frame(d)) d <- d[d$sensor_position == layout, , drop = FALSE]
+    layout <- "separate"
+  }
+  if (is.null(d) || !is.data.frame(d) || nrow(d) == 0L) {
+    p <- plotly::layout(
+      plotly::plotly_empty(source = source),
+      title = list(text = "No velocity data for this sensor")
+    )
+    return(plotly::event_register(plotly_config(p, filename), "plotly_click"))
+  }
+
+  d <- d[order(d$datetime), , drop = FALSE]
+  d$x_time <- format(d$datetime, "%Y-%m-%d %H:%M:%S")
+
+  methods <- unique(as.character(d$method))
+  colours <- method_colours(methods)
+  present_sensors <- unique(as.character(d$sensor_position))
+  sensor_order <- c("outer", "inner")
+  sensors <- c(
+    sensor_order[sensor_order %in% present_sensors],
+    setdiff(present_sensors, sensor_order)
+  )
+
+  sensor_label <- function(s) {
+    if (identical(s, "outer")) {
+      "Outer sensor"
+    } else if (identical(s, "inner")) {
+      "Inner sensor"
+    } else {
+      paste0(toupper(substr(s, 1L, 1L)), substr(s, 2L, nchar(s)), " sensor")
+    }
+  }
+
+  hover_tpl <- paste0(
+    "<b>%{fullData.name}</b><br>%{x}<br>%{y:.2f} cm/hr",
+    "<br>Pulse %{customdata}<extra></extra>"
+  )
+  shown_methods <- character(0)
+
+  build_panel <- function(panel_sensors, separate_mode) {
+    p_i <- plotly::plot_ly(source = source)
+    for (m in methods) {
+      col_m <- unname(colours[[m]])
+      for (s in panel_sensors) {
+        sub <- d[d$method == m & d$sensor_position == s, , drop = FALSE]
+        if (nrow(sub) == 0L) next
+        if (separate_mode) {
+          tr_name <- m
+          show_leg <- !(m %in% shown_methods)
+          if (show_leg) shown_methods <<- c(shown_methods, m)
+          line_spec <- list(color = col_m)
+          leg_grp <- m
+        } else {
+          tr_name <- paste(m, s)
+          show_leg <- TRUE
+          line_spec <- list(
+            color = col_m,
+            dash = if (identical(s, "inner")) "dot" else "solid"
+          )
+          leg_grp <- NULL
+        }
+        p_i <- plotly::add_trace(
+          p_i,
+          x = sub$x_time,
+          y = sub$value,
+          type = "scattergl",
+          mode = "lines",
+          name = tr_name,
+          legendgroup = leg_grp,
+          showlegend = show_leg,
+          line = line_spec,
+          customdata = I(sub$pulse_id),
+          hovertemplate = hover_tpl
+        )
+      }
+    }
+    plotly::layout(
+      p_i,
+      xaxis = list(type = "date", title = ""),
+      yaxis = list(title = y_title)
+    )
+  }
+
+  annotations <- list()
+  if (identical(layout, "separate")) {
+    panels <- lapply(sensors, function(s) build_panel(s, separate_mode = TRUE))
+    p <- if (length(panels) == 1L) {
+      panels[[1L]]
+    } else {
+      plotly::subplot(
+        panels,
+        nrows = length(panels),
+        shareX = TRUE,
+        titleY = TRUE,
+        margin = 0.04
+      )
+    }
+    for (i in seq_along(sensors)) {
+      y_dom <- if (i == 1L) "y domain" else paste0("y", i, " domain")
+      annotations[[i]] <- list(
+        text = sensor_label(sensors[[i]]),
+        xref = "paper",
+        yref = y_dom,
+        x = 0,
+        y = 1,
+        xanchor = "left",
+        yanchor = "bottom",
+        showarrow = FALSE,
+        font = list(size = 12)
+      )
+    }
+  } else {
+    p <- build_panel(sensors, separate_mode = FALSE)
+  }
+
+  shapes <- list()
+  if (!is.null(selected_time) && length(selected_time) >= 1L &&
+      !is.na(selected_time[[1L]])) {
+    sel_x <- if (inherits(selected_time, "POSIXt")) {
+      format(selected_time[[1L]], "%Y-%m-%d %H:%M:%S")
+    } else {
+      as.character(selected_time[[1L]])
+    }
+    shapes[[1L]] <- list(
+      type = "line",
+      xref = "x",
+      yref = "paper",
+      x0 = sel_x,
+      x1 = sel_x,
+      y0 = 0,
+      y1 = 1,
+      line = list(color = "#666666", width = 1.5, dash = "dash")
+    )
+  }
+
+  layout_args <- list(
+    p = p,
+    xaxis = list(type = "date", title = ""),
+    legend = list(orientation = "h", x = 0, y = -0.15),
+    hovermode = "closest",
+    dragmode = "zoom",
+    margin = list(t = 30)
+  )
+  if (length(shapes) > 0L) layout_args$shapes <- shapes
+  if (length(annotations) > 0L) layout_args$annotations <- annotations
+
+  p <- do.call(plotly::layout, layout_args)
+  # plotly drops shapes added by layout() to a subplot, so set them directly.
+  if (length(shapes) > 0L && !is.null(p$x$layout)) p$x$layout$shapes <- shapes
+  p <- plotly_config(p, filename)
+  plotly::event_register(p, "plotly_click")
+}
+
+#' Build an interactive single heat-pulse temperature-rise plot
+#'
+#' Visualises downstream and upstream thermistor temperature rises for a single
+#' heat pulse, with optional shading for the pre-pulse baseline and HRM
+#' averaging windows and a marker on each thermistor's peak rise (the
+#' downstream peak used by MHR and Tmax, and the upstream peak used by MHR).
+#'
+#' @param df Data frame returned by `sapfluxr::plot_data(x, "pulse", ...)`,
+#'   with attributes `"windows"`, `"markers"`, `"pulse_id"`, and `"datetime"`.
+#' @param layout Character string: `"separate"` for one stacked panel per
+#'   sensor present, `"together"` for a single combined panel, or `"outer"` /
+#'   `"inner"` for that sensor alone.
+#' @param show Character vector of overlays to display; any subset of
+#'   `c("baseline", "hrm", "peaks", "peaks_sg")` ("peaks_sg": the
+#'   smoothed-trace peaks of the `_SG` methods).
+#' @param filename Character string for the PNG export filename.
+#' @return A plotly object.
+#' @keywords internal
+#' @noRd
+pulse_plotly <- function(
+  df,
+  layout = c("separate", "together", "outer", "inner"),
+  show = c("baseline", "hrm", "peaks"),
+  filename = "pulse"
+) {
+  layout <- match.arg(layout)
+  only <- NULL
+  if (layout %in% c("outer", "inner")) {
+    only <- layout
+    layout <- "separate"
+    if (is.data.frame(df) && !only %in% df$sensor_position) df <- df[0, , drop = FALSE]
+  }
+  if (is.null(df) || !is.data.frame(df) || nrow(df) == 0L) {
+    p <- plotly::layout(
+      plotly::plotly_empty(),
+      title = list(text = "No trace for this pulse and sensor")
+    )
+    return(plotly_config(p, filename))
+  }
+
+  df <- df[order(df$time_s), , drop = FALSE]
+  windows <- attr(df, "windows")
+  markers <- attr(df, "markers")
+
+  dir_colours <- c(downstream = "#D95F02", upstream = "#1B9E77")
+  dir_order <- c("downstream", "upstream")
+  present_sensors <- unique(as.character(df$sensor_position))
+  sensor_order <- c("outer", "inner")
+  sensors <- c(
+    sensor_order[sensor_order %in% present_sensors],
+    setdiff(present_sensors, sensor_order)
+  )
+  if (!is.null(only)) sensors <- only
+
+  sensor_label <- function(s) {
+    if (identical(s, "outer")) {
+      "Outer sensor"
+    } else if (identical(s, "inner")) {
+      "Inner sensor"
+    } else {
+      paste0(toupper(substr(s, 1L, 1L)), substr(s, 2L, nchar(s)), " sensor")
+    }
+  }
+
+  trace_hover <- paste0(
+    "<b>%{fullData.name}</b><br>%{x:.0f} s<br>%{y:.3f} \u00b0C<extra></extra>"
+  )
+  shown_dirs <- character(0)
+  shown_markers <- character(0)
+
+  win_specs <- list(
+    baseline = list(win = "Pre-pulse baseline", label = "Baseline",
+                    fill = "rgba(128,128,128,0.15)"),
+    hrm = list(win = "HRM", label = "HRM", fill = "rgba(31,120,180,0.15)")
+  )
+
+  # Shapes and annotations for one panel, referenced to the panel's own area
+  # ("paper"): subplot() rescales them into the panel. (subplot() drops shapes
+  # that refer to "y domain".)
+  panel_decorations <- function(s, separate_mode) {
+    shapes <- list(list(
+      type = "line", xref = "x", yref = "paper", x0 = 0, x1 = 0, y0 = 0, y1 = 1,
+      line = list(color = "#666666", width = 1.5, dash = "dash")
+    ))
+    annotations <- list()
+    if (separate_mode) {
+      annotations[[1L]] <- list(
+        text = sensor_label(s), xref = "paper", yref = "paper", x = 0, y = 1,
+        xanchor = "left", yanchor = "bottom", showarrow = FALSE, font = list(size = 12)
+      )
+    }
+    if (is.data.frame(windows) && nrow(windows) > 0L) {
+      w_s <- windows[windows$sensor_position == s, , drop = FALSE]
+      for (key in names(win_specs)) {
+        if (!(key %in% show)) next
+        spec <- win_specs[[key]]
+        w_k <- w_s[w_s$window == spec$win, , drop = FALSE]
+        for (j in seq_len(nrow(w_k))) {
+          x0 <- w_k$start_s[[j]]
+          x1 <- w_k$end_s[[j]]
+          if (is.na(x0) || is.na(x1)) next
+          shapes[[length(shapes) + 1L]] <- list(
+            type = "rect", xref = "x", yref = "paper", x0 = x0, x1 = x1, y0 = 0, y1 = 1,
+            fillcolor = spec$fill, line = list(width = 0), layer = "below"
+          )
+          annotations[[length(annotations) + 1L]] <- list(
+            text = spec$label, xref = "x", yref = "paper", x = (x0 + x1) / 2, y = 1,
+            xanchor = "center", yanchor = "top", showarrow = FALSE,
+            font = list(size = 10, color = "#555555")
+          )
+        }
+      }
+    }
+    list(shapes = shapes, annotations = annotations)
+  }
+
+  build_panel <- function(panel_sensors, separate_mode) {
+    p_i <- plotly::plot_ly()
+    sub_p <- df[df$sensor_position %in% panel_sensors, , drop = FALSE]
+
+    for (s in panel_sensors) {
+      s_cap <- paste0(toupper(substr(s, 1L, 1L)), substr(s, 2L, nchar(s)))
+      present_dirs <- unique(as.character(sub_p$direction[sub_p$sensor_position == s]))
+      dirs <- c(
+        dir_order[dir_order %in% present_dirs],
+        setdiff(present_dirs, dir_order)
+      )
+      for (dir in dirs) {
+        sub_d <- sub_p[
+          sub_p$sensor_position == s & sub_p$direction == dir,
+          ,
+          drop = FALSE
+        ]
+        if (nrow(sub_d) == 0L) next
+        col_d <- if (dir %in% names(dir_colours)) {
+          unname(dir_colours[[dir]])
+        } else {
+          "#666666"
+        }
+        if (separate_mode) {
+          tr_name <- paste0(toupper(substr(dir, 1L, 1L)), substr(dir, 2L, nchar(dir)))
+          show_leg <- !(dir %in% shown_dirs)
+          if (show_leg) shown_dirs <<- c(shown_dirs, dir)
+          line_spec <- list(color = col_d)
+          leg_grp <- dir
+        } else {
+          tr_name <- paste(s_cap, dir)
+          show_leg <- TRUE
+          line_spec <- list(
+            color = col_d,
+            dash = if (identical(s, "inner")) "dot" else "solid"
+          )
+          leg_grp <- NULL
+        }
+        p_i <- plotly::add_trace(
+          p_i,
+          x = sub_d$time_s,
+          y = sub_d$rise_c,
+          type = "scatter",
+          mode = "lines",
+          name = tr_name,
+          legendgroup = leg_grp,
+          showlegend = show_leg,
+          line = line_spec,
+          hovertemplate = trace_hover
+        )
+      }
+    }
+
+    if (any(c("peaks", "peaks_sg") %in% show) && is.data.frame(markers) &&
+        nrow(markers) > 0L) {
+      # Raw-trace peaks under "peaks", smoothed-trace (SG) peaks under
+      # "peaks_sg".
+      m_sg <- if ("smoothing" %in% names(markers)) {
+        markers$smoothing %in% "sg"
+      } else {
+        rep(FALSE, nrow(markers))
+      }
+      wanted <- (!m_sg & "peaks" %in% show) | (m_sg & "peaks_sg" %in% show)
+      m_sub <- markers[wanted & markers$sensor_position %in% panel_sensors, ,
+                       drop = FALSE]
+      m_sg <- m_sg[wanted & markers$sensor_position %in% panel_sensors]
+      finite_y <- sub_p$rise_c[is.finite(sub_p$rise_c)]
+      if (nrow(m_sub) > 0L && length(finite_y) > 0L) {
+        y_rng <- range(finite_y)
+        for (j in seq_len(nrow(m_sub))) {
+          t_s <- m_sub$time_s[[j]]
+          if (is.na(t_s) || !is.finite(t_s)) next
+          lbl <- as.character(m_sub$label[[j]])
+          msens <- as.character(m_sub$sensor_position[[j]])
+          m_name <- if (separate_mode) lbl else paste0(lbl, " (", msens, ")")
+          m_dir <- as.character(m_sub$direction[[j]])
+          m_col <- if (m_dir %in% names(dir_colours)) dir_colours[[m_dir]] else "#666666"
+          peak_y <- m_sub$rise_c[[j]]
+          if (is.na(peak_y) || !is.finite(peak_y)) peak_y <- y_rng[2L]
+          show_leg <- !(m_name %in% shown_markers)
+          if (show_leg) shown_markers <<- c(shown_markers, m_name)
+          t_fmt <- if (m_sg[[j]]) ".1f" else ".0f"
+          # As in the earlier app: a dotted line from zero up to the peak,
+          # with a point on the peak itself (an open circle, on a dashed
+          # line, for the smoothed trace's peak).
+          p_i <- plotly::add_trace(
+            p_i,
+            x = c(t_s, t_s),
+            y = c(0, peak_y),
+            type = "scatter",
+            mode = "lines+markers",
+            name = m_name,
+            legendgroup = m_name,
+            showlegend = show_leg,
+            line = list(color = m_col, width = 1.5,
+                        dash = if (m_sg[[j]]) "dash" else "dot"),
+            marker = list(color = m_col, size = c(0, if (m_sg[[j]]) 9 else 8),
+                          symbol = if (m_sg[[j]]) "circle-open" else "circle",
+                          line = list(color = m_col, width = 2)),
+            # The foot of the line shows only the time; the point shows the
+            # peak rise and the methods that use it. SG peaks fall between
+            # samples, so their time is shown to 0.1 s.
+            hovertemplate = c(
+              paste0("<b>", m_name, "</b><br>%{x:", t_fmt, "} s<extra></extra>"),
+              paste0("<b>", m_name, "</b><br>%{x:", t_fmt, "} s<br>%{y:.3f} \u00b0C<br>Used by ",
+                     as.character(m_sub$methods[[j]]), "<extra></extra>")
+            )
+          )
+        }
+      }
+    }
+
+    deco <- panel_decorations(panel_sensors[[1L]], separate_mode)
+    plotly::layout(
+      p_i,
+      xaxis = list(title = "Time since heat pulse (s)"),
+      yaxis = list(title = "Temperature rise (\u00b0C)"),
+      shapes = deco$shapes,
+      annotations = deco$annotations
+    )
+  }
+
+  if (identical(layout, "separate")) {
+    panels <- lapply(sensors, function(s) build_panel(s, separate_mode = TRUE))
+    p <- if (length(panels) == 1L) {
+      panels[[1L]]
+    } else {
+      plotly::subplot(
+        panels,
+        nrows = length(panels),
+        shareX = TRUE,
+        titleY = TRUE,
+        margin = 0.04
+      )
+    }
+  } else {
+    p <- build_panel(sensors, separate_mode = FALSE)
+  }
+
+  layout_args <- list(
+    p = p,
+    xaxis = list(title = "Time since heat pulse (s)"),
+    legend = list(orientation = "h", x = 0, y = -0.22, yanchor = "top"),
+    hovermode = "closest",
+    dragmode = "zoom",
+    margin = list(t = 30, b = 90)
+  )
+
+  p <- do.call(plotly::layout, layout_args)
+  plotly_config(p, filename)
+}

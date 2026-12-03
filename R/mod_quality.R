@@ -15,28 +15,24 @@ mod_quality_ui <- function(id) {
         title = "Quality flags",
         status = "primary",
         solidHeader = TRUE,
-        shiny::numericInput(
-          ns("hard_max"),
-          "Largest believable |Vh| (cm/hr, blank = default)",
-          value = NA
-        ),
-        shiny::numericInput(
-          ns("outlier_window"),
-          "Outlier window half-width (pulses, blank = default)",
-          value = NA,
-          min = 1,
-          step = 1
-        ),
-        shiny::numericInput(
-          ns("outlier_threshold"),
-          "Outlier threshold (SD, blank = default)",
-          value = NA,
+        setting_numeric(
+          ns("hard_max"), "Largest believable |Vh| (cm/hr)",
+          "Velocities larger than this in either direction (or than the species limit in the wood properties, if lower) are flagged ERROR.",
           min = 0
         ),
-        shiny::numericInput(
-          ns("max_change"),
-          "Largest step change (cm/hr, blank = default)",
-          value = NA,
+        setting_numeric(
+          ns("outlier_window"), "Outlier window half-width (pulses)",
+          "Each pulse is compared with the mean of the values in a moving window this many pulses either side of it.",
+          min = 1, step = 1
+        ),
+        setting_numeric(
+          ns("outlier_threshold"), "Outlier threshold (SD)",
+          "A pulse more than this many standard deviations from its moving-window mean is flagged SUSPECT as an outlier.",
+          min = 0
+        ),
+        setting_numeric(
+          ns("max_change"), "Largest step change (cm/hr)",
+          "A change larger than this from the previous pulse is flagged SUSPECT as a rapid change.",
           min = 0
         ),
         shiny::checkboxInput(
@@ -52,10 +48,9 @@ mod_quality_ui <- function(id) {
         shiny::conditionalPanel(
           condition = "input.cross_sensor",
           ns = ns,
-          shiny::numericInput(
-            ns("cross_sensor_threshold"),
-            "Cross-sensor threshold (SD, blank = default)",
-            value = NA,
+          setting_numeric(
+            ns("cross_sensor_threshold"), "Cross-sensor threshold (SD)",
+            "At each time with three or more sensor readings, a reading more than this many standard deviations from their mean is flagged SUSPECT.",
             min = 0
           )
         ),
@@ -92,20 +87,15 @@ mod_quality_ui <- function(id) {
             "illogical_value"
           )
         ),
-        shiny::numericInput(
-          ns("max_gap_hours"),
-          "Longest gap to fill (hours, blank = default)",
-          value = NA,
+        setting_numeric(
+          ns("max_gap_hours"), "Longest gap to fill (hours)",
+          "Gaps longer than this are left empty rather than filled.",
           min = 0
         ),
-        shiny::selectInput(
-          ns("method"),
-          "Method",
-          choices = c(
-            "Default" = "",
-            "Linear" = "linear",
-            "Moving average" = "moving_average"
-          )
+        setting_select(
+          ns("method"), "Method",
+          "Linear joins the readings either side of the gap with a straight line; moving average uses an inverse-distance weighted mean of nearby readings.",
+          choices = c("Linear" = "linear", "Moving average" = "moving_average")
         ),
         shiny::div(
           style = "display: flex; gap: 8px;",
@@ -177,16 +167,30 @@ mod_quality_server <- function(id, project, status) {
       step_banner(step_state(status(), "fill_gaps"), "Gap filling")
     )
 
+    settings <- follow_settings(
+      session, project,
+      numeric = c(
+        hard_max = "quality_calculation.hard_max_vh_cm_hr",
+        outlier_window = "quality_calculation.rolling_window_size",
+        outlier_threshold = "quality_calculation.rolling_outlier_threshold",
+        max_change = "quality_calculation.max_change_cm_hr",
+        cross_sensor_threshold = "quality_calculation.cross_sensor_threshold",
+        max_gap_hours = "gap_filling.max_gap_hours"
+      ),
+      select = c(method = "gap_filling.method")
+    )
+    changed <- function(id) setting_arg(input[[id]], settings()[[id]])
+
     shiny::observeEvent(input$run_flags, {
       args <- list(
-        hard_max = num_or_null(input$hard_max),
-        outlier_window = num_or_null(input$outlier_window),
-        outlier_threshold = num_or_null(input$outlier_threshold),
-        max_change = num_or_null(input$max_change),
+        hard_max = changed("hard_max"),
+        outlier_window = changed("outlier_window"),
+        outlier_threshold = changed("outlier_threshold"),
+        max_change = changed("max_change"),
         flag_negative = isTRUE(input$flag_negative),
         cross_sensor = isTRUE(input$cross_sensor),
         cross_sensor_threshold = if (isTRUE(input$cross_sensor)) {
-          num_or_null(input$cross_sensor_threshold)
+          changed("cross_sensor_threshold")
         } else {
           NULL
         },
@@ -207,8 +211,8 @@ mod_quality_server <- function(id, project, status) {
       args <- list(
         x = x,
         reasons = if (is.null(input$reasons)) character(0) else input$reasons,
-        max_gap_hours = num_or_null(input$max_gap_hours),
-        method = text_or_null(input$method),
+        max_gap_hours = changed("max_gap_hours"),
+        method = changed("method"),
         dry_run = TRUE
       )
       args <- Filter(Negate(is.null), args)
@@ -221,8 +225,8 @@ mod_quality_server <- function(id, project, status) {
     shiny::observeEvent(input$run_fill, {
       args <- list(
         reasons = if (is.null(input$reasons)) character(0) else input$reasons,
-        max_gap_hours = num_or_null(input$max_gap_hours),
-        method = text_or_null(input$method)
+        max_gap_hours = changed("max_gap_hours"),
+        method = changed("method")
       )
       run_step(project, "fill_gaps", args, label = "Filling gaps")
       preview_data(NULL)
