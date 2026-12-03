@@ -510,3 +510,195 @@ pulse_plotly <- function(
   p <- do.call(plotly::layout, layout_args)
   plotly_config(p, filename)
 }
+
+#' Interactive zero-flow periods plotly chart
+#'
+#' Draws an interactive heat velocity time series overlaid with candidate and
+#' chosen zero-flow days, a horizontal zero reference line, and optional
+#' vertical segment breaks.
+#'
+#' @param series A data frame with columns `datetime` (`POSIXct`, with a
+#'   `tzone` attribute) and `value` (numeric heat velocity in cm/hr).
+#' @param points `NULL` or a data frame with columns `date` (`Date`),
+#'   `timestamp` (`POSIXct` in the same time zone as `series`), `vh_value`
+#'   (numeric, may contain `NA`), and `chosen` (logical).
+#' @param breaks `NULL` or a `Date` vector of segment break dates.
+#' @param subtitle `NULL` or a single character string shown below the main
+#'   title.
+#' @param source Character string giving the plotly event source name.
+#' @param filename Character string giving the base filename for image export
+#'   passed to [plotly_config()].
+#'
+#' @return A `plotly` htmlwidget object with `"plotly_click"` events
+#'   registered.
+#' @keywords internal
+#' @noRd
+zero_flow_plotly <- function(series, points = NULL, breaks = NULL, subtitle = NULL,
+                             source = "zero_flow", filename = "zero_flow") {
+  if (is.null(series) || !is.data.frame(series) || nrow(series) == 0L) {
+    p <- plotly::plotly_empty(source = source)
+    p <- plotly::layout(p, title = list(text = "No velocities to show"))
+    return(plotly::event_register(plotly_config(p, filename), "plotly_click"))
+  }
+
+  # Order by timestamp and format wall-clock strings in the POSIXct time zone
+  series <- series[order(series$datetime), , drop = FALSE]
+  series_x <- format(series$datetime, "%Y-%m-%d %H:%M:%S")
+
+  p <- plotly::plot_ly(source = source)
+  p <- plotly::add_trace(
+    p,
+    x = series_x,
+    y = series$value,
+    type = "scattergl",
+    mode = "lines",
+    name = "Velocity",
+    line = list(color = "#7F7F7F", width = 1),
+    hovertemplate = "%{x}<br>%{y:.2f} cm/hr<extra></extra>"
+  )
+
+  # Overlay chosen and unused candidate zero-flow days
+  if (!is.null(points) && is.data.frame(points) && nrow(points) > 0L) {
+    keep <- !is.na(points$vh_value) & !is.na(points$timestamp)
+    pts <- points[keep, , drop = FALSE]
+
+    if (nrow(pts) > 0L) {
+      is_chosen <- !is.na(pts$chosen) & as.logical(pts$chosen)
+      chosen_pts <- pts[is_chosen, , drop = FALSE]
+      other_pts <- pts[!is_chosen, , drop = FALSE]
+
+      if (nrow(chosen_pts) > 0L) {
+        p <- plotly::add_trace(
+          p,
+          x = format(chosen_pts$timestamp, "%Y-%m-%d %H:%M:%S"),
+          y = chosen_pts$vh_value,
+          type = "scatter",
+          mode = "markers",
+          name = "Zero-flow day",
+          marker = list(
+            color = "#D62728",
+            size = 9,
+            symbol = "circle"
+          ),
+          customdata = I(format(chosen_pts$date, "%Y-%m-%d")),
+          hovertemplate = paste0(
+            "<b>Zero-flow day</b><br>",
+            "%{x}<br>",
+            "%{y:.2f} cm/hr<br>",
+            "Click to leave it out<extra></extra>"
+          )
+        )
+      }
+
+      if (nrow(other_pts) > 0L) {
+        p <- plotly::add_trace(
+          p,
+          x = format(other_pts$timestamp, "%Y-%m-%d %H:%M:%S"),
+          y = other_pts$vh_value,
+          type = "scatter",
+          mode = "markers",
+          name = "Candidate, not used",
+          marker = list(
+            color = "#D62728",
+            size = 9,
+            symbol = "circle-open",
+            line = list(color = "#D62728", width = 2)
+          ),
+          customdata = I(format(other_pts$date, "%Y-%m-%d")),
+          hovertemplate = paste0(
+            "<b>Candidate, not used</b><br>",
+            "%{x}<br>",
+            "%{y:.2f} cm/hr<br>",
+            "Click to use it<extra></extra>"
+          )
+        )
+      }
+    }
+  }
+
+  # Reference line at y = 0 and optional vertical segment breaks at midnight
+  shapes <- list(
+    list(
+      type = "line",
+      xref = "paper",
+      x0 = 0,
+      x1 = 1,
+      yref = "y",
+      y0 = 0,
+      y1 = 0,
+      line = list(color = "#4D4D4D", width = 1)
+    )
+  )
+
+  if (!is.null(breaks) && length(breaks) > 0L) {
+    valid_breaks <- breaks[!is.na(breaks)]
+    if (length(valid_breaks) > 0L) {
+      break_x <- paste(format(valid_breaks, "%Y-%m-%d"), "00:00:00")
+      break_shapes <- lapply(break_x, function(x_val) {
+        list(
+          type = "line",
+          xref = "x",
+          x0 = x_val,
+          x1 = x_val,
+          yref = "paper",
+          y0 = 0,
+          y1 = 1,
+          line = list(color = "#4D4D4D", width = 1, dash = "dash")
+        )
+      })
+      shapes <- c(shapes, break_shapes)
+    }
+  }
+
+  title_text <- "Zero-flow periods"
+  if (!is.null(subtitle) && length(subtitle) > 0L &&
+      !is.na(subtitle[1L]) && nzchar(subtitle[1L])) {
+    title_text <- paste0(title_text, "<br><sup>", subtitle[1L], "</sup>")
+  }
+
+  # Style layout to match ggplot2::theme_classic()
+  p <- plotly::layout(
+    p,
+    title = list(
+      text = title_text,
+      x = 0,
+      xanchor = "left"
+    ),
+    paper_bgcolor = "white",
+    plot_bgcolor = "white",
+    xaxis = list(
+      type = "date",
+      title = "",
+      showgrid = FALSE,
+      zeroline = FALSE,
+      showline = TRUE,
+      linecolor = "black",
+      ticks = "outside"
+    ),
+    yaxis = list(
+      title = "Heat velocity (cm/hr)",
+      showgrid = FALSE,
+      zeroline = FALSE,
+      showline = TRUE,
+      linecolor = "black",
+      ticks = "outside"
+    ),
+    legend = list(
+      orientation = "h",
+      x = 0,
+      y = -0.12
+    ),
+    hovermode = "closest",
+    dragmode = "zoom",
+    margin = list(t = 70),
+    # Keep the zoom when the plot is redrawn after a day is chosen.
+    uirevision = "zero_flow"
+  )
+
+  # Assign shapes directly because plotly::layout() can drop them
+  if (length(shapes) > 0L) {
+    p$x$layout$shapes <- shapes
+  }
+
+  plotly::event_register(plotly_config(p, filename), "plotly_click")
+}

@@ -35,7 +35,8 @@ test_that("logger velocities run through the pages that apply", {
     session$setInputs(`quality-flag_negative` = TRUE, `quality-check_position` = FALSE,
                       `quality-cross_sensor` = FALSE, `quality-run_flags` = 1)
     session$setInputs(`zero_flow-approach` = "stable", `zero_flow-sources` = "velocity",
-                      `zero_flow-add` = FALSE, `zero_flow-run` = 1)
+                      `zero_flow-find` = 1)
+    session$setInputs(`zero_flow-add` = FALSE, `zero_flow-use` = 1)
     session$setInputs(`spacing-model` = "segment", `spacing-math` = "burgess", `spacing-run` = 1)
     session$setInputs(`water_use-temperature` = "constant", `water_use-run_density` = 1)
     expect_true("calc_flux_density" %in% sapfluxr::steps(project())$step)

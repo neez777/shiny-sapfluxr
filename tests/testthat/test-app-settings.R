@@ -25,7 +25,7 @@ test_that("the wound and tree boxes start at the wood properties", {
   expect_equal(dims$sapwood_thickness, 2.5)
 })
 
-test_that("zero-flow settings are passed only when changed", {
+test_that("zero-flow candidates are found, chosen and recorded", {
   skip_on_cran()
   x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
                          wood = "eucalyptus", site = list(tz = "UTC"))
@@ -34,23 +34,92 @@ test_that("zero-flow settings are passed only when changed", {
   shiny::testServer(mod_zero_flow_server, args = list(
     project = project, status = shiny::reactive(sapfluxr::pipeline_status(project()))
   ), {
-    expect_equal(settings()$window_start, 2)
-    expect_equal(settings()$window_end, 6)
-    expect_identical(settings()$predawn_mode, "static")
+    expect_equal(settings()$min_n_points, 4)
+    expect_equal(settings()$crit_velocity_mean_max, 2)
+    expect_equal(soil_default(), 90)
 
+    # Finding candidates records nothing; using them as found records the
+    # approach's own call, with settings left alone kept out of it.
     session$setInputs(approach = "stable", sources = "velocity", predawn_mode = "static",
-                      window_start = 2, window_end = 6, min_n_points = 4,
-                      min_segment_days = 7, limit_anchors = FALSE, add = FALSE, run = 1)
+                      static_window = zero_flow_slider_time(c(2, 6)), min_n_points = 4,
+                      min_segment_days = 7, limit_anchors = FALSE,
+                      crit_velocity_mean_max = 2, crit_velocity_sd_max = 0.5, find = 1)
+    expect_null(project()$zero_flow)
+    cd <- candidates()
+    expect_identical(cd$approach, "stable")
+    expect_gt(nrow(cd$table), 0)
+    expect_identical(chosen(), cd$table$chosen)
+    session$setInputs(add = FALSE, use = 1)
     args <- step_args(project(), "find_zero_flow")
+    expect_identical(args$approach, "stable")
     expect_null(args$predawn_window)
     expect_null(args$min_segment_days)
-    expect_null(args$max_anchors)
+    expect_null(args$criteria)
+    expect_equal(sort(project()$zero_flow$anchors$date), sort(cd$table$date[cd$table$chosen]))
 
-    session$setInputs(window_start = 1, min_segment_days = 3, limit_anchors = TRUE,
-                      max_anchors = 2, run = 2)
+    # Changed settings are passed, criteria merged per source.
+    session$setInputs(static_window = zero_flow_slider_time(c(1, 6)), min_segment_days = 3,
+                      crit_velocity_sd_max = 0.8, find = 2)
+    expect_identical(candidates()$args$predawn_window, c(1, 6))
+    expect_identical(candidates()$args$criteria, list(velocity = list(sd_max = 0.8)))
+    expect_equal(candidates()$args$min_segment_days, 3)
+
+    # Choosing other days records them as dates, with the same window.
+    cd <- candidates()
+    pick <- rep(FALSE, nrow(cd$table))
+    pick[1] <- TRUE
+    chosen(pick)
+    session$setInputs(use = 2)
     args <- step_args(project(), "find_zero_flow")
-    expect_equal(args$predawn_window, c(1, 6))
-    expect_equal(args$min_segment_days, 3)
-    expect_equal(args$max_anchors, 2)
+    expect_identical(args$approach, "manual")
+    expect_equal(args$dates, cd$table$date[1])
+    expect_identical(args$predawn_window, c(1, 6))
+    expect_equal(project()$zero_flow$anchors$date, cd$table$date[1])
+
+    # The plot draws the chosen and unused candidates.
+    expect_no_error(output$zero_flow_plot)
+
+    # Changepoints are segment breaks, used as found.
+    session$setInputs(approach = "changepoint", find = 3)
+    expect_identical(candidates()$approach, "changepoint")
+    expect_true(all(is.na(candidates()$table$vh_value)))
+
+    # Hours before dawn need the site's location.
+    session$setInputs(approach = "stable", predawn_mode = "dynamic", dawn_window = c(-4, -1))
+    expect_equal(chosen_window(), c(4, 1))
+    expect_match(output$window_status$html, "no latitude and longitude")
   })
+})
+
+test_that("the predawn slider maps to clock hours across midnight", {
+  expect_equal(zero_flow_slider_hours(zero_flow_slider_time(c(22, 4))), c(22, 4))
+  expect_equal(zero_flow_slider_hours(zero_flow_slider_time(c(2, 6))), c(2, 6))
+  expect_equal(zero_flow_percentile("p90"), 90)
+
+  # A click on a candidate's point, or on the line near it, picks it.
+  tab <- data.frame(date = as.Date(c("2024-11-01", "2024-11-02")),
+                    timestamp = as.POSIXct(c("2024-11-01 04:00", "2024-11-02 03:00"),
+                                           tz = "Australia/Perth"))
+  on_point <- data.frame(x = "2024-11-02 03:00:00", customdata = "2024-11-02")
+  on_line <- data.frame(x = "2024-11-01 05:30:00")
+  far <- data.frame(x = "2024-11-01 12:00:00")
+  expect_identical(zero_flow_clicked_candidate(on_point, tab, "Australia/Perth"), 2L)
+  expect_identical(zero_flow_clicked_candidate(on_line, tab, "Australia/Perth"), 1L)
+  expect_true(is.na(zero_flow_clicked_candidate(far, tab, "Australia/Perth")))
+  p <- zero_flow_plotly(
+    data.frame(datetime = as.POSIXct("2024-11-01", tz = "Australia/Perth") + 0:47 * 1800,
+               value = sin(0:47 / 8)),
+    points = data.frame(date = as.Date(c("2024-11-01", "2024-11-02")),
+                        timestamp = as.POSIXct(c("2024-11-01 04:00", "2024-11-02 04:00"),
+                                               tz = "Australia/Perth"),
+                        vh_value = c(0.1, 0.2), chosen = c(TRUE, FALSE)),
+    breaks = as.Date("2024-11-01")
+  )
+  b <- plotly::plotly_build(p)
+  names <- vapply(b$x$data, function(tr) tr$name %||% "", "")
+  expect_true(all(c("Velocity", "Zero-flow day", "Candidate, not used") %in% names))
+  # Wall-clock times, not shifted to UTC.
+  pts <- b$x$data[[which(names == "Zero-flow day")]]
+  expect_identical(as.character(unlist(pts$x)), "2024-11-01 04:00:00")
+  expect_length(b$x$layout$shapes, 2)
 })

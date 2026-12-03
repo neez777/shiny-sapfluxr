@@ -60,10 +60,11 @@ test_that("the example analysis runs through every page", {
                       `quality-run_fill` = 1)
     # Inputs as the browser fills them: at the analysis settings.
     session$setInputs(`zero_flow-approach` = "stable", `zero_flow-sources` = c("velocity", "vpd"),
-                      `zero_flow-predawn_mode` = "static", `zero_flow-window_start` = 2,
-                      `zero_flow-window_end` = 6, `zero_flow-min_n_points` = 4,
-                      `zero_flow-min_segment_days` = 7, `zero_flow-add` = FALSE,
-                      `zero_flow-run` = 1)
+                      `zero_flow-predawn_mode` = "static",
+                      `zero_flow-static_window` = zero_flow_slider_time(c(2, 6)),
+                      `zero_flow-min_n_points` = 4, `zero_flow-min_segment_days` = 7,
+                      `zero_flow-find` = 1)
+    session$setInputs(`zero_flow-add` = FALSE, `zero_flow-use` = 1)
     session$setInputs(`spacing-model` = "segment", `spacing-math` = "burgess", `spacing-run` = 1)
     session$setInputs(`wound-math` = "linear", `wound-run` = 1)
     session$setInputs(`calibration-secondary` = "MHR", `calibration-threshold_mode` = "auto",

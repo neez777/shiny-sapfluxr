@@ -1,11 +1,18 @@
 #' Zero-flow detection module UI
 #'
+#' The page finds candidate zero-flow days with the chosen approach, shows
+#' them on an interactive plot and in a table, and the user chooses which to
+#' use before they go into the analysis.
+#'
 #' @param id Module namespace identifier.
 #'
 #' @keywords internal
 #' @noRd
 mod_zero_flow_ui <- function(id) {
   ns <- shiny::NS(id)
+  in_sources <- function(source) {
+    sprintf("input.sources && input.sources.indexOf('%s') > -1", source)
+  }
 
   shiny::fluidRow(
     shiny::column(
@@ -17,7 +24,16 @@ mod_zero_flow_ui <- function(id) {
         solidHeader = TRUE,
         shiny::radioButtons(
           ns("approach"),
-          "Approach",
+          label_help("Approach", paste(
+            "Stable nights: days when every chosen source shows zero flow over",
+            "the predawn window (low, steady sap flow; no evaporative demand; a",
+            "stem on its overnight plateau; wet soil; still air).",
+            "Changepoints: dates where the daily minimum velocity shifts, which",
+            "mark where the probe alignment changed (segment breaks only).",
+            "Dates I choose: zero-flow days you already know, for example from",
+            "field notes or rain. Cut stem: the offset after the stem was cut",
+            "below the sensor at the end of the deployment."
+          )),
           choices = c(
             "Stable nights" = "stable",
             "Changepoints" = "changepoint",
@@ -32,42 +48,139 @@ mod_zero_flow_ui <- function(id) {
           ns = ns,
           shiny::checkboxGroupInput(
             ns("sources"),
-            "Sources",
+            label_help("Sources", paste(
+              "A night is a zero-flow night only when every source ticked here",
+              "passes its own test over the predawn window. Each source's",
+              "thresholds appear below when it is ticked."
+            )),
             choices = c(
               "Sap flow" = "velocity",
               "VPD" = "vpd",
+              "Dendrometer" = "dendro",
               "Soil moisture" = "soil",
-              "Wind" = "wind",
-              "Dendrometer" = "dendro"
+              "Wind" = "wind"
             ),
             selected = c("velocity", "vpd")
           ),
-          setting_select(
-            ns("predawn_mode"), "Predawn window",
-            "Fixed clock hours judges the same hours every night. Hours around dawn moves the window with the sunrise, which suits long records where dawn shifts with the season (needs the site's latitude and longitude).",
-            choices = c("Fixed clock hours" = "static", "Hours around dawn" = "dynamic")
-          ),
-          shiny::fluidRow(
-            shiny::column(
-              6,
-              setting_numeric(
-                ns("window_start"), "Start (hours)",
-                "Fixed clock hours: the first hour judged (2 = from 02:00). Hours around dawn: hours before dawn."
-              )
-            ),
-            shiny::column(
-              6,
-              setting_numeric(
-                ns("window_end"), "End (hours)",
-                "Fixed clock hours: the hour the window ends, not included (6 = up to 05:59); the window may wrap midnight. Hours around dawn: hours after dawn."
-              )
+          shiny::conditionalPanel(
+            condition = in_sources("velocity"),
+            ns = ns,
+            shiny::tags$h5("Sap flow"),
+            shiny::fluidRow(
+              shiny::column(6, setting_numeric(
+                ns("crit_velocity_mean_max"), "Mean at most (cm/hr)",
+                "The predawn mean heat velocity must be at or below this: low flow.",
+                min = 0, step = 0.1
+              )),
+              shiny::column(6, setting_numeric(
+                ns("crit_velocity_sd_max"), "SD at most (cm/hr)",
+                "The predawn standard deviation of heat velocity must be at or below this: steady flow.",
+                min = 0, step = 0.1
+              ))
             )
           ),
+          shiny::conditionalPanel(
+            condition = in_sources("vpd"),
+            ns = ns,
+            shiny::tags$h5("VPD"),
+            shiny::fluidRow(
+              shiny::column(6, setting_numeric(
+                ns("crit_vpd_mean_max"), "Mean at most (kPa)",
+                "The predawn mean vapour pressure deficit must be at or below this: no evaporative demand.",
+                min = 0, step = 0.05
+              )),
+              shiny::column(6, setting_numeric(
+                ns("crit_vpd_sd_max"), "SD at most (kPa)",
+                "The predawn standard deviation of VPD must be at or below this: steady, humid air.",
+                min = 0, step = 0.05
+              ))
+            )
+          ),
+          shiny::conditionalPanel(
+            condition = in_sources("dendro"),
+            ns = ns,
+            shiny::tags$h5("Dendrometer"),
+            setting_numeric(
+              ns("crit_dendro_slope_rel_max"), "Rate of change at most (share of daily swing per hour)",
+              paste(
+                "How fast the stem radius changes over the predawn window (the size",
+                "of its slope per hour), divided by the median daily swing so it",
+                "works with any dendrometer's units. 0.05 means the radius moves by",
+                "at most 5% of a typical daily swing per hour: the stem is",
+                "rehydrated and on its overnight plateau."
+              ),
+              min = 0, step = 0.01
+            )
+          ),
+          shiny::conditionalPanel(
+            condition = in_sources("soil"),
+            ns = ns,
+            shiny::tags$h5("Soil moisture"),
+            shiny::numericInput(
+              ns("crit_soil_percentile"),
+              label_help("Mean at or above percentile", setting_help(
+                "The predawn mean soil moisture must be at or above this",
+                "percentile of the whole record (90 = the wettest tenth): wet soil."
+              )),
+              value = NA, min = 0, max = 100, step = 5
+            )
+          ),
+          shiny::conditionalPanel(
+            condition = in_sources("wind"),
+            ns = ns,
+            shiny::tags$h5("Wind"),
+            setting_numeric(
+              ns("crit_wind_mean_max"), "Mean at most (m/s)",
+              "The predawn mean wind speed must be at or below this: still air.",
+              min = 0, step = 0.1
+            )
+          )
+        ),
+        shiny::conditionalPanel(
+          condition = "input.approach == 'stable' || input.approach == 'manual'",
+          ns = ns,
+          shiny::radioButtons(
+            ns("predawn_mode"),
+            label_help("Predawn window", setting_help(
+              "The hours judged each night (stable nights) and searched for the",
+              "lowest velocity on each zero-flow day. Fixed clock hours judges",
+              "the same hours every night. Hours before dawn moves the window",
+              "with the sunrise, which suits long records where dawn shifts",
+              "with the season; dawn is found for each day at the site's",
+              "latitude and longitude."
+            )),
+            choices = c("Fixed clock hours" = "static", "Hours before dawn" = "dynamic"),
+            selected = "static",
+            inline = TRUE
+          ),
+          shiny::conditionalPanel(
+            condition = "input.predawn_mode == 'static'",
+            ns = ns,
+            shiny::sliderInput(
+              ns("static_window"), NULL,
+              min = zero_flow_slider_time(18), max = zero_flow_slider_time(12),
+              value = zero_flow_slider_time(c(2, 6)),
+              step = 3600, timeFormat = "%H:%M", timezone = "+0000"
+            )
+          ),
+          shiny::conditionalPanel(
+            condition = "input.predawn_mode == 'dynamic'",
+            ns = ns,
+            shiny::sliderInput(
+              ns("dawn_window"), NULL,
+              min = -12, max = 0, step = 0.5, value = c(-4, -1), post = " h"
+            )
+          ),
+          shiny::uiOutput(ns("window_status")),
           setting_numeric(
             ns("min_n_points"), "Fewest readings in the window",
             "A night with fewer readings than this in the predawn window is not judged.",
             min = 1, step = 1
-          ),
+          )
+        ),
+        shiny::conditionalPanel(
+          condition = "input.approach == 'stable'",
+          ns = ns,
           shiny::checkboxInput(ns("limit_anchors"), "Limit the number of zero-flow days", value = FALSE),
           shiny::conditionalPanel(
             condition = "input.limit_anchors",
@@ -76,7 +189,7 @@ mod_zero_flow_ui <- function(id) {
               ns("max_anchors"),
               label_help(
                 "Most zero-flow days",
-                "Keep at most this many of the nights that pass, those with the lowest predawn velocity first. Leave the box above unticked to keep every night that passes."
+                "Choose at most this many of the nights that pass, those with the lowest predawn velocity first. The rest are still listed as candidates."
               ),
               value = 10, min = 1, step = 1
             )
@@ -87,7 +200,7 @@ mod_zero_flow_ui <- function(id) {
           ns = ns,
           setting_numeric(
             ns("min_segment_days"), "Fewest days between zero-flow days",
-            "Stable nights: selected days are at least this far apart, keeping those with the lowest predawn velocity first. Changepoints: the shortest segment between breaks.",
+            "Stable nights: the days chosen to start with are at least this far apart, keeping those with the lowest predawn velocity first; every night that passes is still listed. Changepoints: the shortest segment between breaks.",
             min = 1, step = 1
           )
         ),
@@ -122,15 +235,10 @@ mod_zero_flow_ui <- function(id) {
             min = 0
           )
         ),
-        shiny::checkboxInput(
-          ns("add"),
-          "Add to the zero-flow results already found",
-          value = FALSE
-        ),
         shiny::actionButton(
-          ns("run"),
-          "Find zero flow",
-          icon = shiny::icon("play"),
+          ns("find"),
+          "Find candidate days",
+          icon = shiny::icon("magnifying-glass"),
           class = "btn-primary"
         )
       )
@@ -143,11 +251,34 @@ mod_zero_flow_ui <- function(id) {
         title = "Zero flow",
         status = "info",
         solidHeader = TRUE,
-        shiny::plotOutput(ns("zero_flow_plot"), height = "420px")
+        plotly::plotlyOutput(ns("zero_flow_plot"), height = "460px"),
+        help_text(
+          "Drag to zoom and double-click to zoom out. Click a candidate day's",
+          "point to use it or leave it out."
+        )
       ),
       shinydashboard::box(
         width = NULL,
-        title = "Anchors",
+        title = "Candidate days",
+        status = "info",
+        solidHeader = TRUE,
+        shiny::uiOutput(ns("candidate_note")),
+        DT::DTOutput(ns("candidates_table")),
+        shiny::checkboxInput(
+          ns("add"),
+          "Add to the zero-flow days already in the analysis",
+          value = FALSE
+        ),
+        shiny::actionButton(
+          ns("use"),
+          "Use the chosen days",
+          icon = shiny::icon("check"),
+          class = "btn-success"
+        )
+      ),
+      shinydashboard::box(
+        width = NULL,
+        title = "Zero-flow days in the analysis",
         status = "info",
         solidHeader = TRUE,
         shiny::uiOutput(ns("breaks_text")),
@@ -158,6 +289,7 @@ mod_zero_flow_ui <- function(id) {
         title = "Nights judged",
         status = "info",
         solidHeader = TRUE,
+        collapsible = TRUE,
         DT::DTOutput(ns("nights_table"))
       )
     )
@@ -165,6 +297,11 @@ mod_zero_flow_ui <- function(id) {
 }
 
 #' Zero-flow detection module server
+#'
+#' "Find candidate days" runs `sapfluxr::find_zero_flow()` on a copy of the
+#' analysis, so nothing is recorded yet. "Use the chosen days" records one
+#' step: the approach's own call when the chosen days are the ones it picks,
+#' otherwise the chosen days as dates (`approach = "manual"`).
 #'
 #' @param id Module namespace identifier.
 #' @param project A reactiveVal holding the sapflow object or NULL.
@@ -174,6 +311,8 @@ mod_zero_flow_ui <- function(id) {
 #' @noRd
 mod_zero_flow_server <- function(id, project, status) {
   shiny::moduleServer(id, function(input, output, session) {
+    plot_source <- session$ns("zero_flow_plot")
+
     output$banner <- shiny::renderUI(
       step_banner(step_state(status(), "find_zero_flow"), "Zero-flow detection")
     )
@@ -181,217 +320,555 @@ mod_zero_flow_server <- function(id, project, status) {
     output$approach_help <- shiny::renderUI({
       desc <- switch(
         input$approach,
-        stable = "Selects nights when all chosen sources meet zero-flow stability criteria during the predawn window.",
-        changepoint = "Finds abrupt shifts in daily minimum velocity using PELT changepoints to place segment breaks.",
-        manual = "Uses the dates you specify directly as zero-flow anchors and segment breaks.",
-        cut_stem = "Calculates the end-of-deployment offset from the mean velocity after the stem was cut below the sensor.",
+        stable = "Finds nights when every chosen source meets its zero-flow test over the predawn window.",
+        changepoint = "Finds abrupt shifts in the daily minimum velocity, which become segment breaks.",
+        manual = "Uses the dates you give as zero-flow days and segment breaks.",
+        cut_stem = "Takes the end-of-deployment offset from the mean velocity after the stem was cut below the sensor.",
         ""
       )
       help_text(desc)
     })
 
+    criteria_ids <- c(
+      crit_velocity_mean_max = "zero_flow.criteria.velocity.mean_max",
+      crit_velocity_sd_max = "zero_flow.criteria.velocity.sd_max",
+      crit_vpd_mean_max = "zero_flow.criteria.vpd.mean_max",
+      crit_vpd_sd_max = "zero_flow.criteria.vpd.sd_max",
+      crit_dendro_slope_rel_max = "zero_flow.criteria.dendro.slope_rel_max",
+      crit_wind_mean_max = "zero_flow.criteria.wind.mean_max"
+    )
     settings <- follow_settings(
       session, project,
       numeric = c(
-        window_start = "predawn.window[1]",
-        window_end = "predawn.window[2]",
         min_n_points = "zero_flow.min_n_points",
         min_segment_days = "zero_flow.min_segment_days",
-        settle_hours = "zero_flow.cut_stem_settle_hours"
+        settle_hours = "zero_flow.cut_stem_settle_hours",
+        criteria_ids
       ),
-      select = c(predawn_mode = "predawn.mode", penalty = "zero_flow.changepoint_penalty")
+      select = c(penalty = "zero_flow.changepoint_penalty")
     )
     changed <- function(id) setting_arg(input[[id]], settings()[[id]])
 
-    # The window hours mean different things in the two modes, so switching
-    # mode starts the hours at the setting (same mode) or a typical window.
-    shiny::observeEvent(input$predawn_mode, {
-      d <- settings()
-      window <- if (identical(input$predawn_mode, d$predawn_mode)) {
-        c(d$window_start, d$window_end)
-      } else if (identical(input$predawn_mode, "dynamic")) {
-        c(4, 1)
-      } else {
-        c(2, 6)
-      }
-      shiny::updateNumericInput(session, "window_start", value = window[1])
-      shiny::updateNumericInput(session, "window_end", value = window[2])
-    }, ignoreInit = TRUE)
+    # The soil threshold is a percentile written as "p90" in the settings.
+    soil_default <- shiny::reactive({
+      zero_flow_percentile(analysis_setting(project(), "zero_flow.criteria.soil.mean_min"))
+    })
+    shiny::observe({
+      p <- soil_default()
+      if (!is.na(p)) shiny::updateNumericInput(session, "crit_soil_percentile", value = p)
+    })
 
-    shiny::observeEvent(input$run, {
-      approach <- input$approach
+    # The predawn window follows the settings until they change, like the
+    # other settings inputs.
+    predawn_default <- shiny::reactive({
       x <- project()
-      args <- list(
-        approach = approach,
-        add = isTRUE(input$add)
-      )
+      list(mode = analysis_setting(x, "predawn.mode") %||% "static",
+           window = as.numeric(unlist(analysis_setting(x, "predawn.window") %||% c(2, 6))))
+    })
+    predawn_shown <- NULL
+    shiny::observe({
+      d <- predawn_default()
+      if (identical(d, predawn_shown)) return()
+      predawn_shown <<- d
+      shiny::updateRadioButtons(session, "predawn_mode", selected = d$mode)
+      if (identical(d$mode, "dynamic")) {
+        shiny::updateSliderInput(session, "dawn_window", value = -d$window)
+      } else {
+        # The time format is sent again: without it the update resets the
+        # labels to full dates.
+        shiny::updateSliderInput(session, "static_window",
+                                 value = zero_flow_slider_time(d$window),
+                                 timeFormat = "%H:%M", timezone = "+0000")
+      }
+    })
+    chosen_window <- shiny::reactive({
+      if (identical(input$predawn_mode, "dynamic")) {
+        v <- input$dawn_window %||% c(-4, -1)
+        c(-v[[1]], -v[[2]])
+      } else {
+        zero_flow_slider_hours(input$static_window)
+      }
+    })
 
+    output$window_status <- shiny::renderUI({
+      w <- chosen_window()
+      if (identical(input$predawn_mode, "dynamic")) {
+        site <- project()$tree$site
+        lat <- suppressWarnings(as.numeric(site$latitude %||% NA))
+        lon <- suppressWarnings(as.numeric(site$longitude %||% NA))
+        if (w[[1]] == w[[2]]) {
+          return(zero_flow_status("The window is empty: move the ends apart.", warning = TRUE))
+        }
+        span <- sprintf("from %s h to %s h before dawn", format(w[[1]]), format(w[[2]]))
+        if (length(lat) == 1L && length(lon) == 1L && is.finite(lat) && is.finite(lon)) {
+          zero_flow_status(sprintf(
+            "Dawn is found for each day at the site (latitude %.4f, longitude %.4f, from the Site page). The window runs %s.",
+            lat, lon, span
+          ))
+        } else {
+          zero_flow_status(paste(
+            "The site has no latitude and longitude yet, so dawn cannot be found.",
+            "Set them on the Site page."
+          ), warning = TRUE)
+        }
+      } else {
+        if (w[[1]] == w[[2]]) {
+          return(zero_flow_status("The window is empty: move the ends apart.", warning = TRUE))
+        }
+        zero_flow_status(sprintf(
+          "Judges readings from %02d:00 to %02d:59 each night, site standard time.",
+          as.integer(w[[1]]), as.integer((w[[2]] - 1) %% 24)
+        ))
+      }
+    })
+
+    # Arguments for find_zero_flow() from the settings; NULL (after a
+    # notification) when they are not complete.
+    detection_args <- function() {
+      approach <- input$approach
+      args <- list(approach = approach)
+      if (approach %in% c("stable", "manual")) {
+        d <- predawn_default()
+        mode <- input$predawn_mode %||% d$mode
+        window <- chosen_window()
+        if (identical(mode, "static") && window[[1]] == window[[2]]) {
+          notify("The predawn window is empty: move the ends of the slider apart.", "error")
+          return(NULL)
+        }
+        if (!identical(mode, d$mode)) args$predawn_mode <- mode
+        if (!identical(mode, d$mode) || !is.null(setting_arg(window, d$window))) {
+          args$predawn_window <- window
+        }
+        args$min_n_points <- changed("min_n_points")
+      }
       if (identical(approach, "stable")) {
         sources <- input$sources
         if (length(sources) == 0L) {
-          notify(
-            "Select at least one source for stable-night detection.",
-            type = "error"
-          )
-          return()
+          notify("Tick at least one source for stable nights.", "error")
+          return(NULL)
         }
-        if (!is.null(x)) {
-          missing_sources <- character(0)
-          if ("vpd" %in% sources && (is.null(x$weather) || is.null(x$weather$vpd_kpa))) {
-            missing_sources <- c(missing_sources, "vpd")
-          }
-          if ("soil" %in% sources && is.null(x$series)) {
-            missing_sources <- c(missing_sources, "soil")
-          }
-          if ("dendro" %in% sources && is.null(x$series)) {
-            missing_sources <- c(missing_sources, "dendro")
-          }
-          if (length(missing_sources) > 0L) {
-            notify(
-              paste0(
-                "Chosen source(s) unavailable in this analysis: ",
-                paste(missing_sources, collapse = ", "),
-                "."
-              ),
-              type = "warning"
-            )
-          }
-        }
-        w_start <- num_or_null(input$window_start)
-        w_end <- num_or_null(input$window_end)
-        if (is.null(w_start) || is.null(w_end)) {
-          notify("Enter the start and end hours of the predawn window.", type = "error")
-          return()
-        }
-        d <- settings()
-        mode <- input$predawn_mode %||% d$predawn_mode
-        window_changed <- !identical(mode, d$predawn_mode) ||
-          !is.null(setting_arg(c(w_start, w_end), c(d$window_start, d$window_end)))
         args$sources <- sources
-        args$predawn_mode <- changed("predawn_mode")
-        args$predawn_window <- if (window_changed) c(w_start, w_end) else NULL
-        args$min_n_points <- changed("min_n_points")
+        args$criteria <- criteria_arg(sources)
         args$min_segment_days <- changed("min_segment_days")
         args$max_anchors <- if (isTRUE(input$limit_anchors)) num_or_null(input$max_anchors) else NULL
       } else if (identical(approach, "changepoint")) {
         args$min_segment_days <- changed("min_segment_days")
         args$penalty <- changed("penalty")
       } else if (identical(approach, "manual")) {
-        raw_dates <- text_or_null(input$dates)
-        if (is.null(raw_dates)) {
-          notify(
-            "Enter at least one zero-flow date (YYYY-MM-DD).",
-            type = "error"
-          )
-          return()
-        }
-        tokens <- unlist(strsplit(raw_dates, "[,\\s]+", perl = TRUE))
-        tokens <- tokens[nzchar(tokens)]
-        if (length(tokens) == 0L) {
-          notify(
-            "Enter at least one zero-flow date (YYYY-MM-DD).",
-            type = "error"
-          )
-          return()
-        }
-        parsed <- as.Date(tokens, format = "%Y-%m-%d")
-        bad <- is.na(parsed) | !grepl("^\\d{4}-\\d{2}-\\d{2}$", tokens)
-        if (any(bad)) {
-          notify(
-            paste0(
-              "Could not parse date(s) (expected YYYY-MM-DD): ",
-              paste(tokens[bad], collapse = ", ")
-            ),
-            type = "error"
-          )
-          return()
-        }
-        args$dates <- parsed
+        dates <- parse_zero_flow_dates(input$dates)
+        if (is.null(dates)) return(NULL)
+        args$dates <- dates
       } else if (identical(approach, "cut_stem")) {
         cut_time <- text_or_null(input$cut_time)
         if (is.null(cut_time)) {
-          notify(
-            "Enter when the stem was cut (YYYY-MM-DD HH:MM).",
-            type = "error"
-          )
-          return()
+          notify("Enter when the stem was cut (YYYY-MM-DD HH:MM).", "error")
+          return(NULL)
         }
         args$cut_time <- cut_time
         args$settle_hours <- changed("settle_hours")
       }
+      args
+    }
 
-      run_step(project, "find_zero_flow", args, label = "Zero-flow detection")
+    # Only thresholds changed from the settings are passed; find_zero_flow()
+    # takes the rest from the settings.
+    criteria_arg <- function(sources) {
+      out <- list()
+      for (id in names(criteria_ids)) {
+        parts <- strsplit(criteria_ids[[id]], ".", fixed = TRUE)[[1]]
+        source <- parts[[3]]
+        if (!source %in% sources) next
+        value <- changed(id)
+        # A list, so find_zero_flow() merges it into the source's settings
+        # (an atomic vector would replace them all).
+        if (!is.null(value)) out[[source]] <- c(out[[source]], stats::setNames(list(value), parts[[4]]))
+      }
+      if ("soil" %in% sources) {
+        p <- num_or_null(input$crit_soil_percentile)
+        if (!is.null(p) && !isTRUE(all.equal(p, soil_default()))) {
+          out$soil <- list(mean_min = paste0("p", format(p)))
+        }
+      }
+      if (length(out) == 0L) NULL else out
+    }
+
+    # Candidate days from the last search, and which of them are chosen.
+    candidates <- shiny::reactiveVal(NULL)
+    chosen <- shiny::reactiveVal(logical())
+
+    # A new velocity calculation makes the candidates stale.
+    velocity_key <- shiny::reactive(zero_flow_velocity_key(project()))
+    shiny::observeEvent(velocity_key(), {
+      cd <- candidates()
+      if (!is.null(cd) && !identical(cd$key, velocity_key())) {
+        candidates(NULL)
+        chosen(logical())
+      }
     })
 
-    output$zero_flow_plot <- shiny::renderPlot({
+    shiny::observeEvent(input$find, {
+      x <- project()
+      if (is.null(x)) {
+        notify("Load the heat pulse data and calculate velocities first.", "warning")
+        return()
+      }
+      args <- detection_args()
+      if (is.null(args)) return()
+      result <- shiny::withProgress(
+        message = "Finding candidate days", value = 0.5,
+        capture_conditions(function() find_zero_flow_candidates(x, args))
+      )
+      if (!report_conditions(result)) return()
+      cd <- result$value
+      cd$key <- shiny::isolate(velocity_key())
+      chosen(cd$table$chosen)
+      candidates(cd)
+    })
+
+    output$candidate_note <- shiny::renderUI({
+      cd <- candidates()
+      if (is.null(cd)) {
+        return(help_text("Find candidate days with the settings on the left, then choose which to use."))
+      }
+      n <- nrow(cd$table)
+      text <- switch(
+        cd$approach,
+        stable = sprintf(
+          "%d night(s) passed every test. Those ticked are the ones the approach picks (spaced at least the fewest days apart); tick or untick rows, or click points on the plot.",
+          n
+        ),
+        changepoint = sprintf(
+          "%d changepoint(s) found. They are segment breaks, not zero-flow days, and are used as found.",
+          n
+        ),
+        manual = "The dates you gave, with the lowest predawn velocity on each. Untick any to leave out.",
+        cut_stem = "The offset after the cut.",
+        ""
+      )
+      help_text(text)
+    })
+
+    output$candidates_table <- DT::renderDT({
+      cd <- candidates()
+      shiny::validate(shiny::need(!is.null(cd) && nrow(cd$table) > 0L,
+                                  "No candidate days yet."))
+      tab <- cd$table
+      shown <- data.frame(
+        Date = format(tab$date, "%Y-%m-%d"),
+        `Lowest velocity at` = ifelse(is.na(tab$timestamp), "",
+                                      format(tab$timestamp, "%H:%M")),
+        `Velocity (cm/hr)` = round(tab$vh_value, 3),
+        check.names = FALSE
+      )
+      DT::datatable(
+        shown, rownames = FALSE,
+        selection = list(
+          mode = if (identical(cd$approach, "changepoint")) "none" else "multiple",
+          selected = which(shiny::isolate(chosen()))
+        ),
+        options = list(pageLength = 10, dom = "tip")
+      )
+    })
+    table_proxy <- DT::dataTableProxy("candidates_table")
+
+    shiny::observeEvent(input$candidates_table_rows_selected, {
+      cd <- candidates()
+      if (is.null(cd) || identical(cd$approach, "changepoint")) return()
+      rows <- input$candidates_table_rows_selected
+      if (any(rows > nrow(cd$table))) return()
+      now <- seq_len(nrow(cd$table)) %in% rows
+      if (!identical(now, chosen())) chosen(now)
+    }, ignoreNULL = FALSE, ignoreInit = TRUE)
+
+    # The plot registers its clicks once drawn; until then plotly warns, so
+    # clicks are read only after it is drawn, as on the velocity page.
+    plot_drawn <- shiny::reactiveVal(FALSE)
+    plot_click <- shiny::reactive({
+      shiny::req(plot_drawn())
+      suppressWarnings(plotly::event_data("plotly_click", source = plot_source))
+    })
+    shiny::observeEvent(plot_click(), {
+      cd <- candidates()
+      if (is.null(cd) || identical(cd$approach, "changepoint")) return()
+      ev <- plot_click()
+      i <- zero_flow_clicked_candidate(ev, cd$table, shiny::isolate(project())$tree$site$tz)
+      if (is.na(i)) return()
+      now <- chosen()
+      now[i] <- !now[i]
+      chosen(now)
+      DT::selectRows(table_proxy, which(now))
+    })
+
+    shiny::observeEvent(input$use, {
+      cd <- candidates()
+      if (is.null(cd)) {
+        notify("Find candidate days first.", "warning")
+        return()
+      }
+      now <- chosen()
+      if (!any(now)) {
+        notify("Choose at least one day to use.", "warning")
+        return()
+      }
+      add <- isTRUE(input$add)
+      args <- if (identical(now, cd$table$chosen)) {
+        c(cd$args, list(add = add))
+      } else {
+        list(approach = "manual", dates = cd$table$date[now],
+             predawn_window = cd$args$predawn_window,
+             predawn_mode = cd$args$predawn_mode, add = add)
+      }
+      run_step(project, "find_zero_flow", args, label = "Zero-flow days")
+    })
+
+    output$zero_flow_plot <- plotly::renderPlotly({
       x <- project()
       shiny::req(x)
-      shiny::validate(
-        shiny::need(
-          !is.null(x$zero_flow),
-          "Run zero-flow detection to see this plot."
-        )
-      )
-      tryCatch(
-        sapfluxr::plot_zero_flow(x),
-        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
+      ref <- zero_flow_reference(x)
+      shiny::validate(shiny::need(!is.null(ref), "Calculate velocities to see this plot."))
+      cd <- candidates()
+      points <- NULL
+      breaks <- NULL
+      if (!is.null(cd)) {
+        now <- chosen()
+        points <- cd$table
+        points$chosen <- if (length(now) == nrow(points)) now else points$chosen
+        breaks <- if (identical(cd$approach, "cut_stem")) NULL else points$date[points$chosen]
+      } else if (!is.null(x$zero_flow)) {
+        points <- x$zero_flow$anchors
+        points$chosen <- rep(TRUE, nrow(points))
+        breaks <- x$zero_flow$breaks
+      }
+      plot_drawn(TRUE)
+      zero_flow_plotly(
+        ref$series, points = points, breaks = breaks,
+        subtitle = sprintf("%s %s velocity; zero-flow days (points) and segment breaks (dashed)",
+                           ref$method, ref$sensor_position),
+        source = plot_source,
+        filename = paste0(x$tree$tree_id %||% "tree", "_zero_flow")
       )
     })
 
     output$breaks_text <- shiny::renderUI({
       x <- project()
-      if (is.null(x) || is.null(x$zero_flow)) {
-        return(NULL)
-      }
-      brks <- x$zero_flow$breaks
-      if (is.null(brks) || length(brks) == 0L) {
-        return(NULL)
-      }
-      shiny::p(
-        shiny::strong("Segment breaks: "),
-        paste(format(brks), collapse = ", ")
-      )
+      brks <- if (!is.null(x) && !is.null(x$zero_flow)) x$zero_flow$breaks
+      if (is.null(brks) || length(brks) == 0L) return(NULL)
+      shiny::p(shiny::strong("Segment breaks: "), paste(format(brks), collapse = ", "))
     })
 
     output$anchors_table <- DT::renderDT({
       x <- project()
       shiny::req(x)
       zf <- x$zero_flow
-      shiny::validate(
-        shiny::need(
-          !is.null(zf) && !is.null(zf$anchors) && nrow(zf$anchors) > 0L,
-          "Run zero-flow detection to see anchors."
-        )
-      )
-      cols <- intersect(
-        c("approach", "date", "timestamp", "vh_value"),
-        names(zf$anchors)
-      )
+      shiny::validate(shiny::need(
+        !is.null(zf) && !is.null(zf$anchors) && nrow(zf$anchors) > 0L,
+        "No zero-flow days in the analysis yet: find candidate days and use the ones you choose."
+      ))
+      cols <- intersect(c("approach", "date", "timestamp", "vh_value"), names(zf$anchors))
       df <- as.data.frame(zf$anchors[, cols, drop = FALSE], stringsAsFactors = FALSE)
       names(df)[names(df) == "vh_value"] <- "Offset (cm/hr)"
       app_table(df)
     })
 
     output$nights_table <- DT::renderDT({
-      x <- project()
-      shiny::req(x)
-      runs <- if (!is.null(x$zero_flow)) x$zero_flow$runs else NULL
-      stable_run <- NULL
-      if (!is.null(runs) && length(runs) > 0L) {
-        for (i in rev(seq_along(runs))) {
-          if (identical(runs[[i]]$approach, "stable")) {
-            stable_run <- runs[[i]]
-            break
-          }
-        }
+      cd <- candidates()
+      daily <- if (!is.null(cd) && identical(cd$approach, "stable")) cd$daily else {
+        x <- project()
+        runs <- if (!is.null(x) && !is.null(x$zero_flow)) x$zero_flow$runs else list()
+        stable <- Filter(function(r) identical(r$approach, "stable"), runs)
+        if (length(stable) > 0L) stable[[length(stable)]]$daily
       }
-      shiny::validate(
-        shiny::need(
-          !is.null(stable_run) && !is.null(stable_run$daily) && nrow(stable_run$daily) > 0L,
-          "Run stable-night zero-flow detection to see judged nights."
-        )
-      )
-      app_table(as.data.frame(stable_run$daily, stringsAsFactors = FALSE))
+      shiny::validate(shiny::need(
+        !is.null(daily) && nrow(daily) > 0L,
+        "Find stable-night candidates to see how each night was judged."
+      ))
+      app_table(as.data.frame(daily, stringsAsFactors = FALSE))
     })
   })
+}
+
+#' Find candidate zero-flow days without recording a step
+#'
+#' Runs `sapfluxr::find_zero_flow()` on a copy of the analysis. For stable
+#' nights every night that passed is a candidate, with those the approach
+#' picks (after the spacing and limit) chosen to start with.
+#'
+#' @param x A `sapflow` object.
+#' @param args Arguments for `find_zero_flow()`, without `add`.
+#' @return List with `approach`, `args`, `table` (tibble of `date`,
+#'   `timestamp`, `vh_value` and `chosen`) and `daily` (per-night tests, for
+#'   stable nights).
+#' @keywords internal
+#' @noRd
+find_zero_flow_candidates <- function(x, args) {
+  y <- do.call(sapfluxr::find_zero_flow, c(list(x), args), quote = TRUE)
+  run <- y$zero_flow$runs[[length(y$zero_flow$runs)]]
+  anchors <- y$zero_flow$anchors
+  table <- switch(
+    args$approach,
+    stable = {
+      daily <- run$daily
+      passed <- daily$date[daily$pass_all %in% TRUE]
+      if (length(passed) == 0L) {
+        anchors[0, c("date", "timestamp", "vh_value")]
+      } else {
+        # The lowest predawn velocity on every night that passed, found the
+        # same way as for the nights the approach picks.
+        all <- sapfluxr::find_zero_flow(
+          x, approach = "manual", dates = passed,
+          predawn_window = run$parameters$window, predawn_mode = run$parameters$mode
+        )$zero_flow$anchors
+        all[c("date", "timestamp", "vh_value")]
+      }
+    },
+    changepoint = tibble::tibble(
+      date = y$zero_flow$breaks,
+      timestamp = as.POSIXct(rep(NA_real_, length(y$zero_flow$breaks)),
+                             origin = "1970-01-01", tz = x$tree$site$tz),
+      vh_value = rep(NA_real_, length(y$zero_flow$breaks))
+    ),
+    anchors[c("date", "timestamp", "vh_value")]
+  )
+  table$chosen <- if (identical(args$approach, "stable")) {
+    table$date %in% run$daily$date[run$daily$selected %in% TRUE]
+  } else {
+    rep(TRUE, nrow(table))
+  }
+  list(approach = args$approach, args = args, table = table,
+       daily = if (identical(args$approach, "stable")) run$daily)
+}
+
+#' The candidate a click on the zero-flow plot points at
+#'
+#' A candidate's point sits on the velocity line, so plotly often reports
+#' the click on the line instead of the point. A click on a point carries the
+#' candidate's date; a click on the line counts when it is within two hours
+#' of a candidate's lowest predawn velocity.
+#'
+#' @param ev Plotly click event data (a data frame with `x` and, for a
+#'   point, `customdata`).
+#' @param table The candidates table (`date`, `timestamp`).
+#' @param tz Site time zone (the plot's x values are wall-clock times there).
+#' @return Row number in `table`, or `NA`.
+#' @keywords internal
+#' @noRd
+zero_flow_clicked_candidate <- function(ev, table, tz) {
+  if (is.null(ev) || NROW(ev) == 0L || NROW(table) == 0L) return(NA_integer_)
+  day <- ev$customdata
+  if (!is.null(day) && length(day) > 0L && !is.na(day[[1]])) {
+    return(match(as.Date(as.character(day[[1]])), table$date))
+  }
+  t <- as.POSIXct(as.character(ev$x[[1]]), tz = tz %||% "UTC")
+  if (is.na(t)) return(NA_integer_)
+  gap <- abs(as.numeric(difftime(table$timestamp, t, units = "hours")))
+  if (all(is.na(gap)) || min(gap, na.rm = TRUE) > 2) return(NA_integer_)
+  which.min(gap)
+}
+
+#' The reference velocity series zero flow is found on
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return List with `method`, `sensor_position` and `series` (data frame of
+#'   `datetime` and `value`, the uncorrected velocity), or `NULL` when there
+#'   are no such velocities.
+#' @keywords internal
+#' @noRd
+zero_flow_reference <- function(x) {
+  v <- if (is.null(x)) NULL else x$velocity
+  if (!is.data.frame(v) || nrow(v) == 0L) return(NULL)
+  ref <- if (!is.null(x$zero_flow)) x$zero_flow$reference
+  method <- ref$method %||% analysis_setting(x, "zero_flow.reference_method") %||% "HRM"
+  sensor <- ref$sensor_position %||% analysis_setting(x, "zero_flow.reference_sensor") %||% "outer"
+  rows <- v$method == method & v$sensor_position == sensor
+  if (!any(rows)) return(NULL)
+  col <- if ("vh_raw_cm_hr" %in% names(v)) "vh_raw_cm_hr" else "vh_cm_hr"
+  list(method = method, sensor_position = sensor,
+       series = data.frame(datetime = v$datetime[rows], value = v[[col]][rows]))
+}
+
+#' A short fingerprint of the calculated velocities
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return Character string, or `NULL`.
+#' @keywords internal
+#' @noRd
+zero_flow_velocity_key <- function(x) {
+  v <- if (is.null(x)) NULL else x$velocity
+  if (!is.data.frame(v) || !"vh_raw_cm_hr" %in% names(v)) return(NULL)
+  paste(nrow(v), format(sum(v$vh_raw_cm_hr, na.rm = TRUE), digits = 12))
+}
+
+#' Times on the fixed-clock predawn slider
+#'
+#' The slider runs from 18:00 to 12:00 the next day so a window can cross
+#' midnight. Hours from 18 to 23 fall on the first day, the rest on the next.
+#'
+#' @param hours Clock hours (0 to 23).
+#' @return POSIXct in UTC.
+#' @keywords internal
+#' @noRd
+zero_flow_slider_time <- function(hours) {
+  hours <- as.numeric(hours) %% 24
+  as.POSIXct("2000-01-01 00:00:00", tz = "UTC") + ifelse(hours >= 18, hours, hours + 24) * 3600
+}
+
+#' Clock hours from the fixed-clock predawn slider
+#'
+#' @param value The slider's two times, or `NULL`.
+#' @return Numeric `c(start, end)` clock hours.
+#' @keywords internal
+#' @noRd
+zero_flow_slider_hours <- function(value) {
+  if (is.null(value) || length(value) < 2L) return(c(2, 6))
+  as.numeric(format(as.POSIXct(value, tz = "UTC"), "%H", tz = "UTC"))
+}
+
+#' A percentile threshold from the settings
+#'
+#' @param value A setting such as `"p90"`, or a number.
+#' @return The percentile as a number, or `NA`.
+#' @keywords internal
+#' @noRd
+zero_flow_percentile <- function(value) {
+  if (is.null(value) || length(value) != 1L) return(NA_real_)
+  suppressWarnings(as.numeric(sub("^p", "", as.character(value))))
+}
+
+#' Read the dates typed for the manual approach
+#'
+#' @param text The text box's value.
+#' @return A `Date` vector, or `NULL` after a notification.
+#' @keywords internal
+#' @noRd
+parse_zero_flow_dates <- function(text) {
+  raw <- text_or_null(text)
+  tokens <- if (is.null(raw)) character() else unlist(strsplit(raw, "[,\\s]+", perl = TRUE))
+  tokens <- tokens[nzchar(tokens)]
+  if (length(tokens) == 0L) {
+    notify("Enter at least one zero-flow date (YYYY-MM-DD).", "error")
+    return(NULL)
+  }
+  parsed <- as.Date(tokens, format = "%Y-%m-%d")
+  bad <- is.na(parsed) | !grepl("^\\d{4}-\\d{2}-\\d{2}$", tokens)
+  if (any(bad)) {
+    notify(paste0("Could not read these as dates (expected YYYY-MM-DD): ",
+                  paste(tokens[bad], collapse = ", ")), "error")
+    return(NULL)
+  }
+  parsed
+}
+
+#' A status line under the predawn window
+#'
+#' @param text Status text.
+#' @param warning Show as a warning.
+#' @return A tag.
+#' @keywords internal
+#' @noRd
+zero_flow_status <- function(text, warning = FALSE) {
+  shiny::div(
+    class = if (warning) "alert alert-warning" else "alert alert-info",
+    style = "padding: 6px 10px; font-size: 0.9em; margin-top: -6px;",
+    shiny::icon(if (warning) "triangle-exclamation" else "clock"), " ", text
+  )
 }
