@@ -100,16 +100,18 @@ mod_zero_flow_ui <- function(id) {
             condition = in_sources("dendro"),
             ns = ns,
             shiny::tags$h5("Dendrometer"),
-            setting_numeric(
-              ns("crit_dendro_slope_rel_max"), "Rate of change at most (share of daily swing per hour)",
-              paste(
-                "How fast the stem radius changes over the predawn window (the size",
-                "of its slope per hour), divided by the median daily swing so it",
-                "works with any dendrometer's units. 0.05 means the radius moves by",
-                "at most 5% of a typical daily swing per hour: the stem is",
-                "rehydrated and on its overnight plateau."
-              ),
-              min = 0, step = 0.01
+            shiny::numericInput(
+              ns("crit_dendro_rate_pct"),
+              label_help("Fastest hourly change at most (% of daily swing)", setting_help(
+                "The dendrometer is smoothed over an hour and its change over each",
+                "hour of the predawn window is taken; the fastest of those must be",
+                "at most this share of the typical daily swing (the median of the",
+                "week around that night). 5 means the stem moved by no more than",
+                "5% of its daily swing in any hour: it has stopped swelling. A",
+                "percentage, so any dendrometer's units and scale work, and the",
+                "swing follows the seasons."
+              )),
+              value = NA, min = 0, step = 0.5
             )
           ),
           shiny::conditionalPanel(
@@ -336,7 +338,6 @@ mod_zero_flow_server <- function(id, project, status) {
       crit_velocity_sd_max = "zero_flow.criteria.velocity.sd_max",
       crit_vpd_mean_max = "zero_flow.criteria.vpd.mean_max",
       crit_vpd_sd_max = "zero_flow.criteria.vpd.sd_max",
-      crit_dendro_slope_rel_max = "zero_flow.criteria.dendro.slope_rel_max",
       crit_wind_mean_max = "zero_flow.criteria.wind.mean_max"
     )
     settings <- follow_settings(
@@ -358,6 +359,16 @@ mod_zero_flow_server <- function(id, project, status) {
     shiny::observe({
       p <- soil_default()
       if (!is.na(p)) shiny::updateNumericInput(session, "crit_soil_percentile", value = p)
+    })
+
+    # The dendrometer limit is a share in the settings, shown as a percentage.
+    dendro_default <- shiny::reactive({
+      value <- analysis_setting(project(), "zero_flow.criteria.dendro.rate_rel_max")
+      if (is.numeric(value) && length(value) == 1L) value * 100 else NA_real_
+    })
+    shiny::observe({
+      p <- dendro_default()
+      if (!is.na(p)) shiny::updateNumericInput(session, "crit_dendro_rate_pct", value = p)
     })
 
     # The predawn window follows the settings until they change, like the
@@ -485,6 +496,12 @@ mod_zero_flow_server <- function(id, project, status) {
         # (an atomic vector would replace them all).
         if (!is.null(value)) out[[source]] <- c(out[[source]], stats::setNames(list(value), parts[[4]]))
       }
+      if ("dendro" %in% sources) {
+        p <- num_or_null(input$crit_dendro_rate_pct)
+        if (!is.null(p) && !isTRUE(all.equal(p, dendro_default()))) {
+          out$dendro <- c(out$dendro, list(rate_rel_max = p / 100))
+        }
+      }
       if ("soil" %in% sources) {
         p <- num_or_null(input$crit_soil_percentile)
         if (!is.null(p) && !isTRUE(all.equal(p, soil_default()))) {
@@ -498,6 +515,7 @@ mod_zero_flow_server <- function(id, project, status) {
     search_ids <- c("approach", "sources", "predawn_mode", "static_window", "dawn_window",
                     "min_n_points", "min_segment_days", "limit_anchors", "max_anchors",
                     "penalty", "dates", "cut_time", "settle_hours", "crit_soil_percentile",
+                    "crit_dendro_rate_pct",
                     names(criteria_ids))
     search_inputs <- shiny::reactive({
       lapply(stats::setNames(nm = search_ids), function(id) input[[id]])
@@ -892,7 +910,8 @@ zero_flow_stat_table <- function(daily, columns, dates = NULL) {
               soil = "Soil moisture", wind = "Wind")
   units <- c(velocity = "cm/hr", vpd = "kPa", wind = "m/s")
   stat_labels <- c(mean = "mean", sd = "SD", max = "highest", min = "lowest",
-                   range = "range", slope = "rate", slope_rel = "rate")
+                   range = "range", slope = "slope", slope_rel = "slope",
+                   rate = "fastest hourly change", rate_rel = "fastest hourly change")
   for (source in names(columns)) {
     for (stat in columns[[source]]) {
       col <- paste0(source, "_", stat)
@@ -900,10 +919,13 @@ zero_flow_stat_table <- function(daily, columns, dates = NULL) {
       value <- daily[[col]]
       unit <- if (source %in% names(units)) units[[source]] else NA_character_
       if (stat %in% c("slope", "slope_rel")) value <- abs(value)
-      if (identical(stat, "slope_rel")) {
+      if (identical(stat, "rate_rel")) {
+        value <- value * 100
+        unit <- "% of daily swing"
+      } else if (identical(stat, "slope_rel")) {
         value <- value * 100
         unit <- "% of daily swing per hour"
-      } else if (identical(stat, "slope") && !is.na(unit)) {
+      } else if (stat %in% c("slope", "rate") && !is.na(unit)) {
         unit <- paste0(unit, " per hour")
       }
       heading <- paste(labels[[source]] %||% source, stat_labels[[stat]] %||% stat)

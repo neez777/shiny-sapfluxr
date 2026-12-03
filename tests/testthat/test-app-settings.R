@@ -46,6 +46,14 @@ test_that("zero-flow candidates are found, chosen and recorded", {
     session$setInputs(crit_vpd_sd_max = 0.1)
     expect_null(criteria_arg("vpd"))
 
+    # The dendrometer limit is shown as a percentage and passed as a share.
+    expect_equal(dendro_default(), 5)
+    session$setInputs(crit_dendro_rate_pct = 5)
+    expect_null(criteria_arg("dendro"))
+    session$setInputs(crit_dendro_rate_pct = 3)
+    expect_identical(criteria_arg("dendro"), list(dendro = list(rate_rel_max = 0.03)))
+    session$setInputs(crit_dendro_rate_pct = 5)
+
     # Finding candidates records nothing; using them as found records the
     # approach's own call, with settings left alone kept out of it.
     session$setInputs(approach = "stable", sources = "velocity", predawn_mode = "static",
@@ -150,6 +158,15 @@ test_that("the predawn slider maps to clock hours across midnight", {
   pts <- b$x$data[[which(names == "Zero-flow day")]]
   expect_identical(as.character(unlist(pts$x)), "2024-11-01 04:00:00")
   expect_length(b$x$layout$shapes, 2)
+})
+
+test_that("the dendrometer's fastest hourly change is shown as a percentage", {
+  daily <- data.frame(date = as.Date(c("2024-11-01", "2024-11-02")),
+                      dendro_rate_rel = c(0.031, 0.124), dendro_rate = c(1.2, 4.8))
+  tab <- zero_flow_stat_table(daily, list(dendro = c("rate_rel", "rate")))
+  expect_identical(names(tab), c("Date", "Dendrometer fastest hourly change (% of daily swing)",
+                                 "Dendrometer fastest hourly change"))
+  expect_equal(tab[[2]], c(3.1, 12.4))
 })
 
 test_that("other sources are drawn on right-hand axes with their zeros aligned", {
