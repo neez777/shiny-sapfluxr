@@ -168,5 +168,24 @@ test_that("the velocity page starts at the settings and follows the chosen pulse
     }
     expect_true(all(counts > 0))
     expect_equal(sum(counts), n_points(velocity_plotly(plotted(), "separate", source = "s")))
+
+    # Same classic look as the step plots: white background, axis lines, no
+    # grid, a title with a subtitle; the zero line belongs to the axis so the
+    # selected-pulse line sent by the proxy does not remove it.
+    for (lay in c("together", "separate")) {
+      lb <- plotly::plotly_build(velocity_plotly(plotted(), lay, source = "s",
+                                                 selected_time = tab$datetime[40]))$x$layout
+      expect_identical(lb$plot_bgcolor, "white")
+      expect_match(lb$title$text, "^Heat velocity<br><sup>")
+      expect_false(isTRUE(lb$xaxis$showgrid))
+      expect_true(lb$yaxis$showline)
+      expect_true(lb$yaxis$zeroline)
+      expect_identical(lb$uirevision, "velocity")
+      expect_length(lb$shapes, 1L)
+    }
+    pl <- plotly::plotly_build(pulse_plotly(df, "separate"))$x$layout
+    expect_identical(pl$plot_bgcolor, "white")
+    expect_match(pl$title$text, paste0("pulse ", tab$pulse_id[40]), fixed = TRUE)
+    expect_true(pl$yaxis$showline)
   })
 })

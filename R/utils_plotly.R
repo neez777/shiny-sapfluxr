@@ -75,6 +75,8 @@ plotly_config <- function(p, filename) {
 #' @param selected_time Optional `POSIXct` timestamp to mark with a vertical
 #'   dashed line across every panel.
 #' @param y_title Character string for the y-axis title.
+#' @param title,subtitle Plot title and subtitle; by default the subtitle says
+#'   what is shown for the chosen layout.
 #' @param filename Character string for the PNG export filename.
 #' @return A plotly object with click events registered.
 #' @keywords internal
@@ -85,6 +87,8 @@ velocity_plotly <- function(
   source,
   selected_time = NULL,
   y_title = "Heat velocity (cm/hr)",
+  title = "Heat velocity",
+  subtitle = NULL,
   filename = "velocity"
 ) {
   layout <- match.arg(layout)
@@ -95,7 +99,7 @@ velocity_plotly <- function(
   }
   if (is.null(d) || !is.data.frame(d) || nrow(d) == 0L) {
     p <- plotly::layout(
-      plotly::plotly_empty(source = source),
+      plotly::plotly_empty(type = "scatter", mode = "markers", source = source),
       title = list(text = "No velocity data for this sensor")
     )
     return(plotly::event_register(plotly_config(p, filename), "plotly_click"))
@@ -166,10 +170,13 @@ velocity_plotly <- function(
         )
       }
     }
+    # The zero line is part of the axis, not a shape, so the selected-pulse
+    # line sent later by a proxy does not remove it.
     plotly::layout(
       p_i,
-      xaxis = list(type = "date", title = ""),
-      yaxis = list(title = y_title)
+      xaxis = classic_axis(type = "date"),
+      yaxis = classic_axis(y_title, zeroline = TRUE, zerolinecolor = "#BFBFBF",
+                           zerolinewidth = 1)
     )
   }
 
@@ -225,20 +232,25 @@ velocity_plotly <- function(
     )
   }
 
+  if (is.null(subtitle)) {
+    subtitle <- if (identical(layout, "separate")) {
+      "Uncorrected heat velocity by method, one panel per sensor"
+    } else {
+      "Uncorrected heat velocity by method; inner sensor dotted"
+    }
+  }
   layout_args <- list(
     p = p,
-    xaxis = list(type = "date", title = ""),
-    legend = list(orientation = "h", x = 0, y = -0.15),
-    hovermode = "closest",
-    dragmode = "zoom",
-    margin = list(t = 30),
+    title = title,
+    subtitle = subtitle,
     # Keep the y zoom when the plot is redrawn.
-    uirevision = "velocity"
+    uirevision = "velocity",
+    xaxis = classic_axis(type = "date")
   )
   if (length(shapes) > 0L) layout_args$shapes <- shapes
   if (length(annotations) > 0L) layout_args$annotations <- annotations
 
-  p <- do.call(plotly::layout, layout_args)
+  p <- do.call(classic_layout, layout_args)
   # plotly drops shapes added by layout() to a subplot, so set them directly.
   if (length(shapes) > 0L && !is.null(p$x$layout)) p$x$layout$shapes <- shapes
   p <- plotly_config(p, filename)
@@ -279,7 +291,7 @@ pulse_plotly <- function(
   }
   if (is.null(df) || !is.data.frame(df) || nrow(df) == 0L) {
     p <- plotly::layout(
-      plotly::plotly_empty(),
+      plotly::plotly_empty(type = "scatter", mode = "markers"),
       title = list(text = "No trace for this pulse and sensor")
     )
     return(plotly_config(p, filename))
@@ -476,8 +488,8 @@ pulse_plotly <- function(
     deco <- panel_decorations(panel_sensors[[1L]], separate_mode)
     plotly::layout(
       p_i,
-      xaxis = list(title = "Time since heat pulse (s)"),
-      yaxis = list(title = "Temperature rise (\u00b0C)"),
+      xaxis = classic_axis("Time since heat pulse (s)"),
+      yaxis = classic_axis("Temperature rise (\u00b0C)"),
       shapes = deco$shapes,
       annotations = deco$annotations
     )
@@ -500,16 +512,20 @@ pulse_plotly <- function(
     p <- build_panel(sensors, separate_mode = FALSE)
   }
 
-  layout_args <- list(
-    p = p,
-    xaxis = list(title = "Time since heat pulse (s)"),
-    legend = list(orientation = "h", x = 0, y = -0.22, yanchor = "top"),
-    hovermode = "closest",
-    dragmode = "zoom",
-    margin = list(t = 30, b = 90)
+  pid <- attr(df, "pulse_id")
+  when <- attr(df, "datetime")
+  subtitle <- "Temperature rise at each thermistor after the heat pulse"
+  if (length(pid) == 1L && !is.na(pid)) {
+    subtitle <- paste0("Temperature rise at each thermistor after pulse ", pid)
+    if (inherits(when, "POSIXt") && length(when) == 1L && !is.na(when)) {
+      subtitle <- paste0(subtitle, " (", format(when, "%Y-%m-%d %H:%M"), ")")
+    }
+  }
+  p <- classic_layout(
+    p, "Heat pulse", subtitle, uirevision = paste0("pulse_", layout),
+    legend_y = -0.22, margin = list(t = 70, b = 90),
+    xaxis = classic_axis("Time since heat pulse (s)")
   )
-
-  p <- do.call(plotly::layout, layout_args)
   plotly_config(p, filename)
 }
 

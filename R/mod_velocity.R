@@ -182,7 +182,7 @@ mod_velocity_ui <- function(id) {
             )
           )
         ),
-        plotly::plotlyOutput(ns("velocity_plot"), height = "420px"),
+        plotly::plotlyOutput(ns("velocity_plot"), height = "460px"),
         help_text(
           "Drag to zoom and double-click to zoom out. The camera icon saves the plot",
           "as an image. Click a point to show that pulse's trace below."

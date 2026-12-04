@@ -300,6 +300,7 @@ mod_explore_server <- function(id, project) {
       combos <- unique(d[, c("method", "sensor_position"), drop = FALSE])
       combos <- combos[order(combos$method, combos$sensor_position), , drop = FALSE]
 
+      colours <- method_colours(unique(as.character(combos$method)))
       for (i in seq_len(nrow(combos))) {
         m <- combos$method[[i]]
         s <- combos$sensor_position[[i]]
@@ -311,6 +312,8 @@ mod_explore_server <- function(id, project) {
           type = "scattergl",
           mode = "lines",
           name = paste(m, s),
+          line = list(color = unname(colours[[m]]),
+                      dash = if (identical(s, "inner")) "dot" else "solid"),
           customdata = I(sub$pulse_id)
         )
       }
@@ -371,27 +374,26 @@ mod_explore_server <- function(id, project) {
       y_title <- if (identical(col_name, "peclet")) {
         "Peclet number"
       } else {
-        "Velocity (cm/hr)"
+        "Heat velocity (cm/hr)"
       }
 
       layout_args <- list(
         p = p,
-        xaxis = list(title = "", type = "date"),
-        yaxis = list(title = y_title),
-        legend = list(orientation = "h", x = 0, y = -0.15),
-        hovermode = "closest",
+        title = "Velocity explorer",
+        subtitle = paste0("Column ", col_name,
+                          " for each selected method; inner sensor dotted"),
         # Keep the y zoom when the plot is redrawn.
-        uirevision = "explore"
+        uirevision = "explore",
+        xaxis = classic_axis(type = "date"),
+        yaxis = classic_axis(y_title, zeroline = TRUE, zerolinecolor = "#BFBFBF",
+                             zerolinewidth = 1)
       )
       if (has_vpd) {
-        layout_args$yaxis2 <- list(
-          overlaying = "y",
-          side = "right",
-          title = "VPD (kPa)"
-        )
+        layout_args$yaxis2 <- classic_axis("VPD (kPa)", overlaying = "y", side = "right")
+        layout_args$margin <- list(t = 70, r = 70)
       }
 
-      p <- do.call(plotly::layout, layout_args)
+      p <- do.call(classic_layout, layout_args)
       plot_drawn(TRUE)
       p <- apply_time_zoom(p, time_zoom$range())
       plotly::event_register(p, "plotly_click")
