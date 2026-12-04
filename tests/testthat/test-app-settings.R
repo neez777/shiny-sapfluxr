@@ -34,7 +34,6 @@ test_that("zero-flow candidates are found, chosen and recorded", {
   shiny::testServer(mod_zero_flow_server, args = list(
     project = project, status = shiny::reactive(sapfluxr::pipeline_status(project()))
   ), {
-    expect_equal(settings()$min_n_points, 4)
     expect_equal(settings()$crit_velocity_mean_max, 2)
     expect_equal(soil_default(), 90)
 
@@ -57,8 +56,8 @@ test_that("zero-flow candidates are found, chosen and recorded", {
     # Finding candidates records nothing; using them as found records the
     # approach's own call, with settings left alone kept out of it.
     session$setInputs(approach = "stable", sources = "velocity", predawn_mode = "static",
-                      static_window = zero_flow_slider_time(c(2, 6)), min_n_points = 4,
-                      min_segment_days = 7, limit_anchors = FALSE,
+                      static_window = zero_flow_slider_time(c(2, 6)),
+                      min_segment_days = 7,
                       crit_velocity_mean_max = 2, crit_velocity_sd_max = 0.5, find = 1)
     expect_null(project()$zero_flow)
     cd <- candidates()

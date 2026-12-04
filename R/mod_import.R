@@ -372,9 +372,9 @@ mod_import_ui <- function(id, kind) {
         ns("scale"),
         label_help(
           "Micrometres per logged unit",
-          "Leave empty for the usual: TOMST dendrometers log counts of 0.2717 um (8 890 um over the counter's span), which are converted to micrometres; other files are kept as logged. Enter a number to convert another dendrometer's readings to micrometres, then click Read again."
+          "The number each logged reading is multiplied by. It shows what the reader used: TOMST dendrometers log counts of 0.2717 um (8 890 um over the counter's span), which are converted to micrometres; other files are kept as logged (1). Change it to convert another dendrometer's readings to micrometres, then click Read again. Only a changed value is written into the script."
         ),
-        value = NA, min = 0, step = 0.0001
+        value = 1, min = 0, step = 0.0001
       )
     },
     shiny::checkboxInput(ns("map_columns"), "Choose the columns myself", FALSE),
@@ -482,14 +482,14 @@ mod_import_ui <- function(id, kind) {
             label_help("Jump: times the usual change", setting_help(
               "A change between two readings counts as a jump when it is this many times the 95th percentile of the changes in the 3 days either side. Larger finds fewer jumps."
             )),
-            value = NA, min = 1, step = 0.5
+            value = analysis_setting(NULL, "dendro.jump_k"), min = 1, step = 0.5
           )),
           shiny::column(6, shiny::numericInput(
             ns("min_jump_steps"),
             label_help("Jump: at least (sensor steps)", setting_help(
               "A jump must also be at least this many sensor steps (the smallest change the record shows)."
             )),
-            value = NA, min = 1, step = 1
+            value = analysis_setting(NULL, "dendro.min_jump_steps"), min = 1, step = 1
           ))
         ),
         shiny::fluidRow(
@@ -498,14 +498,14 @@ mod_import_ui <- function(id, kind) {
             label_help("Flat day: swing at most (steps)", setting_help(
               "A day whose swing (largest minus smallest reading) is at most this many sensor steps is flat. A week of flat days in a row means the sensor is not responding; shorter quiet spells, as in cool wet weather, are kept."
             )),
-            value = NA, min = 0, step = 1
+            value = analysis_setting(NULL, "dendro.flat_steps"), min = 0, step = 1
           )),
           shiny::column(6, shiny::numericInput(
             ns("settle_days"),
             label_help("Settled after (days)", setting_help(
               "After installation, a gap or a week of flat days, days are flagged as settling in until this many days in a row each move and, together, show no steady trend one way (a band bedding in ramps the same way day after day)."
             )),
-            value = NA, min = 1, step = 1
+            value = analysis_setting(NULL, "dendro.settle_days"), min = 1, step = 1
           ))
         ),
         shiny::uiOutput(ns("cleaning_summary")),
@@ -644,6 +644,9 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
     }
 
     # Reading ------------------------------------------------------------------
+    # The scale the reader chooses by itself for the last file read (TOMST
+    # counts or 1); a box value equal to it is not passed.
+    scale_default <- shiny::reactiveVal(1)
     read_source <- function(path, file_name, type) {
       if (is.null(type) || length(type) != 1L || is.na(type) || !nzchar(type)) {
         notify("Could not determine the file type. Choose the type above and click Read again.",
@@ -653,6 +656,7 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       fmt <- if (isFALSE(input$detect_format)) text_or_null(input$datetime_format) else NULL
       map <- col_map(type)
       preset <- input$preset %||% (if (type == "weather") "generic_weather" else "auto")
+      scale_arg <- setting_arg(input$scale, scale_default())
       call_reader <- switch(
         type,
         pulses = function() sapfluxr::read_heat_pulse(path, col_map = map, datetime_format = fmt),
@@ -663,13 +667,19 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
                                                     datetime_format = fmt),
         series = function() sapfluxr::read_series(path, variable = kind, preset = preset,
                                                   col_map = map, datetime_format = fmt,
-                                                  scale = num_or_null(input$scale))
+                                                  scale = scale_arg)
       )
       result <- shiny::withProgress(message = paste("Reading", info$title), value = 0.5,
                                     capture_conditions(call_reader))
       if (!report_conditions(result)) return(invisible(FALSE))
       raw(set_source_name(result$value, file_name))
       source_kind(type)
+      if (kind == "dendrometer" && is.null(scale_arg)) {
+        # Show the scale the reader chose, so the box is never left empty.
+        chosen <- if (identical(attr(result$value, "default_clock"), "UTC")) tomst_scale() else 1
+        scale_default(chosen)
+        shiny::updateNumericInput(session, "scale", value = round(chosen, 6))
+      }
       if (identical(type, "series")) {
         s_ids <- sort(unique(as.character(result$value$series)))
         unit(if (length(s_ids) == 1L) s_ids[1] else NULL)
@@ -887,11 +897,13 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
     cleaned <- shiny::reactive({
       d <- clock$aligned()
       if (kind != "dendrometer" || is.null(d) || !isTRUE(input$clean)) return(d)
+      # Boxes start at the package settings; only changed values are passed.
       args <- list(
-        jump_k = num_or_null(input$jump_k),
-        min_jump_steps = num_or_null(input$min_jump_steps),
-        flat_steps = num_or_null(input$flat_steps),
-        settle_days = num_or_null(input$settle_days),
+        jump_k = setting_arg(input$jump_k, analysis_setting(NULL, "dendro.jump_k")),
+        min_jump_steps = setting_arg(input$min_jump_steps,
+                                     analysis_setting(NULL, "dendro.min_jump_steps")),
+        flat_steps = setting_arg(input$flat_steps, analysis_setting(NULL, "dendro.flat_steps")),
+        settle_days = setting_arg(input$settle_days, analysis_setting(NULL, "dendro.settle_days")),
         keep_jumps = kept_jumps()
       )
       result <- capture_conditions(function() {
@@ -1099,4 +1111,13 @@ pulse_completeness_lines <- function(d) {
               format_duration(max(report$n_missing) * interval), as.integer(max(report$n_missing)))
     }
   )
+}
+
+#' Micrometres per count of a TOMST dendrometer
+#'
+#' @return The scale `sapfluxr::read_series()` uses for TOMST counts.
+#' @keywords internal
+#' @noRd
+tomst_scale <- function() {
+  utils::getFromNamespace("tomst_um_per_count", "sapfluxr")()
 }

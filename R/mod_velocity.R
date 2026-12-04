@@ -159,30 +159,14 @@ mod_velocity_ui <- function(id) {
         title = "Velocity",
         status = "info",
         solidHeader = TRUE,
-        shiny::fluidRow(
-          shiny::column(
-            6,
-            shiny::checkboxGroupInput(ns("plot_methods"), "Methods to show",
-                                      choices = character(0), inline = TRUE)
-          ),
-          shiny::column(
-            4,
-            shiny::radioButtons(ns("plot_layout"), "Sensors",
-                                choices = c("Together" = "together",
-                                            "Separate panels" = "separate",
-                                            "Outer" = "outer", "Inner" = "inner"),
-                                selected = "together", inline = TRUE)
-          ),
-          shiny::column(
-            2,
-            shiny::div(
-              style = "margin-top: 22px; text-align: right;",
-              shiny::downloadButton(ns("download_velocity"), "Data (CSV)",
-                                    class = "btn-sm")
-            )
-          )
+        plot_controls(
+          left = shiny::checkboxGroupInput(ns("plot_methods"), "Methods to show",
+                                           choices = character(0), inline = TRUE),
+          sensors = plot_sensors_input(ns("plot_layout"), selected = "together"),
+          elements = plot_elements_input(ns("plot_elements"))
         ),
         plotly::plotlyOutput(ns("velocity_plot"), height = "460px"),
+        plot_download(ns("download_velocity")),
         help_text(
           "Drag to zoom and double-click to zoom out. The camera icon saves the plot",
           "as an image. Click a point to show that pulse's trace below."
@@ -210,7 +194,7 @@ mod_velocity_ui <- function(id) {
               )
             ),
             shiny::column(
-              4,
+              7,
               shiny::div(
                 style = "margin-top: 25px;",
                 shiny::actionButton(ns("prev_pulse"), NULL, icon = shiny::icon("chevron-left"),
@@ -219,45 +203,30 @@ mod_velocity_ui <- function(id) {
                                     title = "Next pulse"),
                 shiny::actionButton(ns("random_pulse"), "Random", icon = shiny::icon("random"))
               )
-            ),
-            shiny::column(
-              3,
-              shiny::div(
-                style = "margin-top: 25px; text-align: right;",
-                shiny::downloadButton(ns("download_pulse"), "Data (CSV)", class = "btn-sm")
-              )
             )
           ),
-          shiny::fluidRow(
-            shiny::column(
-              8,
-              shiny::checkboxGroupInput(
-                ns("pulse_show"),
-                label_help("Show", paste(
-                  "Pre-pulse baseline: the period the temperature rise is measured",
-                  "from. HRM window: the period HRM averages the temperature ratio",
-                  "over. Peaks: the largest rise on each thermistor. MHR and Tmax",
-                  "both use the downstream peak, and MHR also uses the upstream",
-                  "peak. Peaks (SG), offered when the velocities were calculated with",
-                  "Savitzky-Golay smoothing: the peaks of the smoothed trace, found",
-                  "between samples, that the _SG methods use (open circles). Windows",
-                  "and peaks appear once the velocities are calculated."
-                )),
-                choices = pulse_show_choices(FALSE),
-                selected = c("baseline", "hrm", "peaks"),
-                inline = TRUE
-              )
+          plot_controls(
+            left = shiny::checkboxGroupInput(
+              ns("pulse_show"),
+              label_help("Show", paste(
+                "Pre-pulse baseline: the period the temperature rise is measured",
+                "from. HRM window: the period HRM averages the temperature ratio",
+                "over. Peaks: the largest rise on each thermistor. MHR and Tmax",
+                "both use the downstream peak, and MHR also uses the upstream",
+                "peak. Peaks (SG), offered when the velocities were calculated with",
+                "Savitzky-Golay smoothing: the peaks of the smoothed trace, found",
+                "between samples, that the _SG methods use (open circles). Windows",
+                "and peaks appear once the velocities are calculated."
+              )),
+              choices = pulse_show_choices(FALSE),
+              selected = c("baseline", "hrm", "peaks"),
+              inline = TRUE
             ),
-            shiny::column(
-              4,
-              shiny::radioButtons(ns("pulse_layout"), "Sensors",
-                                  choices = c("Separate panels" = "separate",
-                                              "Together" = "together",
-                                              "Outer" = "outer", "Inner" = "inner"),
-                                  selected = "separate", inline = TRUE)
-            )
+            sensors = plot_sensors_input(ns("pulse_layout"), selected = "separate"),
+            elements = plot_elements_input(ns("pulse_elements"))
           ),
-          plotly::plotlyOutput(ns("pulse_plot"), height = "460px")
+          plotly::plotlyOutput(ns("pulse_plot"), height = "460px"),
+          plot_download(ns("download_pulse"))
         ),
         shiny::conditionalPanel(
           condition = "output.has_pulses != 'yes'",
@@ -495,6 +464,7 @@ mod_velocity_server <- function(id, project, status) {
         selected_time = shiny::isolate(selected_time()),
         filename = paste0(project()$tree$tree_id %||% "tree", "_velocity")
       )
+      p <- apply_plot_elements(p, input$plot_elements)
       plot_drawn(TRUE)
       p <- apply_time_zoom(p, time_zoom$range())
       plotly::event_register(p, "plotly_afterplot")
@@ -596,11 +566,12 @@ mod_velocity_server <- function(id, project, status) {
 
     output$pulse_plot <- plotly::renderPlotly({
       df <- pulse_data()
-      pulse_plotly(
+      p <- pulse_plotly(
         df, layout = input$pulse_layout %||% "separate",
         show = input$pulse_show %||% character(),
         filename = paste0(project()$tree$tree_id %||% "tree", "_pulse_", attr(df, "pulse_id"))
       )
+      apply_plot_elements(p, input$pulse_elements)
     })
 
     output$download_pulse <- shiny::downloadHandler(

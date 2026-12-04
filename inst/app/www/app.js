@@ -30,3 +30,20 @@ $(document).on('mouseenter focus', '.setting-help', function () {
     el.tooltip('show');
   }
 });
+
+// Collapse or expand a box by the id of the div around it, for pages that
+// open the box the user needs next. Plots drawn while collapsed are resized
+// once the box has opened.
+Shiny.addCustomMessageHandler('box-collapse', function (msg) {
+  var box = $('#' + msg.id).find('.box').first();
+  if (!box.length) return;
+  var collapsed = box.hasClass('collapsed-box');
+  if (collapsed === !!msg.collapsed) return;
+  box.find('.box-header [data-widget="collapse"]').first().trigger('click');
+  if (!msg.collapsed) {
+    setTimeout(function () {
+      box.find('.shiny-bound-output').trigger('shown');
+      $(window).trigger('resize');
+    }, 600);
+  }
+});

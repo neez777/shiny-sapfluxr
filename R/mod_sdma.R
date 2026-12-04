@@ -57,6 +57,10 @@ mod_sdma_ui <- function(id) {
           title = "Velocity",
           status = "info",
           solidHeader = TRUE,
+          plot_controls(
+            sensors = plot_sensors_input(ns("plot_layout")),
+            elements = plot_elements_input(ns("plot_elements"))
+          ),
           plotly::plotlyOutput(ns("plot"), height = "500px")
         ),
         shinydashboard::box(
@@ -139,7 +143,10 @@ mod_sdma_server <- function(id, project, status) {
       shiny::validate(
         shiny::need(!is.null(d), "Apply sDMA to see the combined velocity plot.")
       )
-      apply_time_zoom(sdma_plotly(d, source = session$ns("plot")), time_zoom$range())
+      p <- sdma_plotly(d, layout = input$plot_layout %||% "separate",
+                       source = session$ns("plot"))
+      p <- apply_plot_elements(p, input$plot_elements)
+      apply_time_zoom(p, time_zoom$range())
     })
 
     output$method_counts <- DT::renderDT({

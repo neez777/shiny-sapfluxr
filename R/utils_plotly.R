@@ -78,6 +78,8 @@ plotly_config <- function(p, filename) {
 #' @param title,subtitle Plot title and subtitle; by default the subtitle says
 #'   what is shown for the chosen layout.
 #' @param filename Character string for the PNG export filename.
+#' @param flags Whether to mark readings flagged WARNING, SUSPECT or ERROR
+#'   with points in the flag's colour (one legend entry per flag).
 #' @return A plotly object with click events registered.
 #' @keywords internal
 #' @noRd
@@ -89,7 +91,8 @@ velocity_plotly <- function(
   y_title = "Heat velocity (cm/hr)",
   title = "Heat velocity",
   subtitle = NULL,
-  filename = "velocity"
+  filename = "velocity",
+  flags = FALSE
 ) {
   layout <- match.arg(layout)
   # One sensor alone is a separate-panel plot with a single panel.
@@ -127,6 +130,7 @@ velocity_plotly <- function(
     }
   }
 
+  flag_colours <- c(WARNING = "#E69F00", SUSPECT = "#7570B3", ERROR = "#D95F02")
   hover_tpl <- paste0(
     "<b>%{fullData.name}</b><br>%{x}<br>%{y:.2f} cm/hr",
     "<br>Pulse %{customdata}<extra></extra>"
@@ -167,6 +171,26 @@ velocity_plotly <- function(
           line = line_spec,
           customdata = I(sub$pulse_id),
           hovertemplate = hover_tpl
+        )
+      }
+    }
+    if (flags && "quality_flag" %in% names(d)) {
+      for (flag in names(flag_colours)) {
+        sub <- d[d$sensor_position %in% panel_sensors & d$quality_flag %in% flag &
+                   !is.na(d$value), , drop = FALSE]
+        if (nrow(sub) == 0L) next
+        show_leg <- !(flag %in% shown_methods)
+        if (show_leg) shown_methods <<- c(shown_methods, flag)
+        reason <- if ("flag_reason" %in% names(sub)) as.character(sub$flag_reason) else ""
+        reason[is.na(reason)] <- ""
+        p_i <- plotly::add_trace(
+          p_i, x = sub$x_time, y = sub$value,
+          type = "scattergl", mode = "markers",
+          name = flag, legendgroup = flag, showlegend = show_leg,
+          marker = list(color = unname(flag_colours[[flag]]), size = 6),
+          customdata = I(sub$pulse_id), text = reason,
+          hovertemplate = paste0("<b>", flag, "</b> %{text}<br>%{x}<br>%{y:.2f} cm/hr",
+                                 "<br>Pulse %{customdata}<extra></extra>")
         )
       }
     }
@@ -238,6 +262,7 @@ velocity_plotly <- function(
     } else {
       "Uncorrected heat velocity by method; inner sensor dotted"
     }
+    if (flags) subtitle <- paste0(subtitle, "; flagged readings marked by flag")
   }
   layout_args <- list(
     p = p,
@@ -731,7 +756,11 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
     }
   }
 
-  d <- if (k > 1L) 1 - 0.08 * (k - 1L) else 1
+  # Each extra right-hand axis takes a narrow strip of the plot; the
+  # outermost sits at the plot's right edge, so the margin only needs room
+  # for one axis's ticks and title.
+  axis_step <- 0.07
+  d <- if (k > 1L) 1 - axis_step * (k - 1L) else 1
 
   # Reference line at y = 0 and optional vertical segment breaks at midnight
   shapes <- list(
@@ -768,10 +797,6 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
   }
 
   title_text <- "Zero-flow periods"
-  if (!is.null(subtitle) && length(subtitle) > 0L &&
-      !is.na(subtitle[1L]) && nzchar(subtitle[1L])) {
-    title_text <- paste0(title_text, "<br><sup>", subtitle[1L], "</sup>")
-  }
 
   xaxis_spec <- list(
     type = "date",
@@ -806,29 +831,17 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
     yaxis_spec$fixedrange <- TRUE
   }
 
-  margin_spec <- if (k > 0L) {
-    list(t = 70, r = 60 + 50 * k)
-  } else {
-    list(t = 70)
-  }
+  margin_spec <- if (k > 0L) list(t = 70, r = 70) else list(t = 70)
 
   # Style layout to match ggplot2::theme_classic()
   layout_args <- list(
     p = p,
-    title = list(
-      text = title_text,
-      x = 0,
-      xanchor = "left"
-    ),
+    title = classic_title(title_text, subtitle),
     paper_bgcolor = "white",
     plot_bgcolor = "white",
     xaxis = xaxis_spec,
     yaxis = yaxis_spec,
-    legend = list(
-      orientation = "h",
-      x = 0,
-      y = -0.12
-    ),
+    legend = classic_legend(-0.12),
     hovermode = "closest",
     dragmode = "zoom",
     margin = margin_spec,
@@ -857,13 +870,14 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
         ov_axis$anchor <- "x"
       } else {
         ov_axis$anchor <- "free"
-        ov_axis$position <- d + 0.08 * (i - 1L)
+        ov_axis$position <- d + axis_step * (i - 1L)
       }
       layout_args[[paste0("yaxis", i + 1L)]] <- ov_axis
     }
   }
 
   p <- do.call(plotly::layout, layout_args)
+  p <- set_plot_titles(p, title_text, subtitle, margin_spec)
 
   # Assign shapes directly because plotly::layout() can drop them
   if (length(shapes) > 0L) {

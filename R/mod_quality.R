@@ -122,7 +122,18 @@ mod_quality_ui <- function(id) {
         title = "Flags",
         status = "info",
         solidHeader = TRUE,
-        shiny::plotOutput(ns("flags_plot"), height = "420px"),
+        plot_controls(
+          left = shiny::checkboxGroupInput(ns("plot_methods"), "Methods to show",
+                                           choices = character(0), inline = TRUE),
+          sensors = plot_sensors_input(ns("plot_layout")),
+          elements = plot_elements_input(ns("plot_elements"))
+        ),
+        plotly::plotlyOutput(ns("flags_plot"), height = "460px"),
+        plot_download(ns("download_flags")),
+        help_text(
+          "Drag to zoom and double-click to zoom out. Hover over a marked reading to",
+          "see why it was flagged."
+        ),
         DT::DTOutput(ns("flags_table"))
       ),
       shinydashboard::box(
@@ -232,21 +243,52 @@ mod_quality_server <- function(id, project, status) {
       preview_data(NULL)
     })
 
-    output$flags_plot <- shiny::renderPlot({
+    shiny::observe({
+      avail <- analysis_methods(project())$methods
+      current <- shiny::isolate(input$plot_methods)
+      selected <- intersect(current, avail)
+      if (length(selected) == 0L) selected <- avail
+      shiny::updateCheckboxGroupInput(session, "plot_methods", choices = avail,
+                                      selected = selected, inline = TRUE)
+    })
+
+    plotted <- shiny::reactive({
       x <- project()
       shiny::req(x)
       vel <- x$velocity
       shiny::validate(
-        shiny::need(
-          !is.null(vel) && nrow(vel) > 0L,
-          "Calculate velocities to see quality flags."
-        )
+        shiny::need(!is.null(vel) && nrow(vel) > 0L,
+                    "Calculate velocities to see quality flags."),
+        shiny::need(length(input$plot_methods) > 0L, "Select at least one method to show.")
       )
       tryCatch(
-        sapfluxr::plot_velocity(x, column = "vh_raw_cm_hr", show_flags = TRUE),
+        sapfluxr::plot_data(x, "velocity", column = "vh_raw_cm_hr",
+                            methods = input$plot_methods),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
     })
+
+    time_zoom <- follow_time_zoom(session, session$ns("flags_plot"))
+    output$flags_plot <- plotly::renderPlotly({
+      d <- plotted()
+      p <- velocity_plotly(
+        d, layout = input$plot_layout %||% "separate", source = session$ns("flags_plot"),
+        title = "Quality flags", flags = TRUE,
+        filename = paste0(project()$tree$tree_id %||% "tree", "_quality_flags")
+      )
+      p <- apply_plot_elements(p, input$plot_elements)
+      apply_time_zoom(p, time_zoom$range())
+    })
+
+    output$download_flags <- shiny::downloadHandler(
+      filename = function() paste0(project()$tree$tree_id %||% "tree", "_quality_flags.csv"),
+      content = function(file) {
+        d <- as.data.frame(plotted())
+        d$datetime <- format(d$datetime, "%Y-%m-%d %H:%M:%S")
+        names(d)[names(d) == "value"] <- "vh_raw_cm_hr"
+        utils::write.csv(d, file, row.names = FALSE)
+      }
+    )
 
     output$flags_table <- DT::renderDT({
       x <- project()

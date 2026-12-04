@@ -48,11 +48,6 @@ mod_spacing_ui <- function(id) {
         help_text(
           "Needle distances from Tmax needs raw temperature traces and an independently measured thermal diffusivity (k), and ignores the model."
         ),
-        setting_numeric(
-          ns("measurement_time"), "Measurement time (s)",
-          "Time after the heat pulse at which the Burgess spacing coefficients are evaluated; normally the middle of the HRM window (60 to 100 s gives 80 s).",
-          min = 0
-        ),
         shiny::actionButton(
           ns("run"),
           "Correct",
@@ -64,13 +59,28 @@ mod_spacing_ui <- function(id) {
     shiny::column(
       8,
       shiny::uiOutput(ns("banner")),
-      shinydashboard::box(
+      # Before correcting, the offset plot is open and the corrections plot
+      # closed; once corrected, the other way round (see the server).
+      shiny::div(id = ns("offset_box"), shinydashboard::box(
         width = NULL,
-        title = "Corrections",
+        title = "Zero-flow offset",
         status = "info",
         solidHeader = TRUE,
-        plotly::plotlyOutput(ns("plot"), height = "500px")
-      ),
+        collapsible = TRUE,
+        plot_controls(
+          sensors = plot_sensors_input(ns("offset_layout")),
+          elements = plot_elements_input(ns("offset_elements"))
+        ),
+        plotly::plotlyOutput(ns("offset_plot"), height = "460px"),
+        help_text(
+          "The offset the chosen model takes off, before you correct. Segments:",
+          "each segment between zero-flow days is offset by its lowest velocity",
+          "(the marked point). Gradient: the offset is joined between the",
+          "zero-flow anchors (diamonds). It follows the model and range settings",
+          "on the left."
+        )
+      )),
+      corrections_box_ui(ns, collapsed = TRUE),
       shinydashboard::box(
         width = NULL,
         title = "Offsets",
@@ -98,51 +108,68 @@ mod_spacing_server <- function(id, project, status) {
       step_banner(step_state(status(), "correct_spacing"), "Spacing correction")
     })
 
-    settings <- follow_settings(
-      session, project,
-      numeric = c(measurement_time = "burgess.default_midpoint_time_s")
-    )
-
     shiny::observeEvent(input$run, {
       args <- list(
         model = input$model,
         math = input$math,
-        edge = if (identical(input$model, "gradient")) input$edge else NULL,
-        measurement_time = setting_arg(input$measurement_time, settings()$measurement_time)
+        edge = if (identical(input$model, "gradient")) input$edge else NULL
       )
       run_step(project, "correct_spacing", args, label = "Spacing correction")
     })
 
-    time_zoom <- follow_time_zoom(session, session$ns("plot"))
-    output$plot <- plotly::renderPlotly({
+    # Open the box the user needs next: the offset before correcting, the
+    # corrections after. Only a change of state moves them, so a box the
+    # user opened or closed stays that way.
+    corrected <- shiny::reactive({
+      x <- project()
+      !is.null(x) && is.data.frame(x$velocity) && "vh_spacing_cm_hr" %in% names(x$velocity)
+    })
+    shown_state <- shiny::reactiveVal(FALSE)
+    shiny::observe({
+      done <- corrected()
+      if (identical(done, shiny::isolate(shown_state()))) return()
+      shown_state(done)
+      session$sendCustomMessage("box-collapse", list(id = ns("offset_box"), collapsed = done))
+      session$sendCustomMessage("box-collapse",
+                                list(id = ns("corrections_box"), collapsed = !done))
+    })
+
+    offset_zoom <- follow_time_zoom(session, ns("offset_plot"))
+    output$offset_plot <- plotly::renderPlotly({
       x <- project()
       shiny::req(x)
-      vel <- x$velocity
-      shiny::validate(
-        shiny::need(
-          !is.null(vel) && ("vh_spacing_cm_hr" %in% names(vel) || !is.null(x$tree$spacing)),
-          "Run spacing correction to see the corrections plot."
-        )
-      )
-      d <- tryCatch(
-        sapfluxr::plot_data(x, "corrections", method = "HRM"),
+      shiny::validate(shiny::need(
+        !is.null(x$zero_flow),
+        "Find the zero-flow days to see the offset each model removes."
+      ))
+      shiny::validate(shiny::need(
+        !identical(input$math, "tmax_geometry"),
+        "Needle distances from Tmax does not use an offset model."
+      ))
+      model <- input$model %||% "segment"
+      preview <- tryCatch(
+        spacing_offset_preview(x, model, input$edge %||% "extend"),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
-      marks <- zero_flow_marks(x)
-      p <- corrections_plotly(
-        d,
-        focus = "Spacing corrected",
-        marks = marks,
-        subtitle = paste0(
-          "HRM heat velocity before and after spacing correction",
-          if (length(marks) > 0L) "; dotted lines mark the zero-flow days" else ""
-        ),
-        source = session$ns("plot"),
-        filename = "spacing_correction",
-        uirevision = "spacing"
+      p <- offset_plotly(
+        preview$data, model = model, minima = preview$minima,
+        anchors = preview$anchors, breaks = preview$breaks,
+        layout = input$offset_layout %||% "separate",
+        source = ns("offset_plot"),
+        filename = paste0(x$tree$tree_id %||% "tree", "_zero_flow_offset")
       )
-      apply_time_zoom(p, time_zoom$range())
+      p <- apply_plot_elements(p, input$offset_elements)
+      apply_time_zoom(p, offset_zoom$range())
     })
+
+    corrections_box_server(
+      input, output, session, project,
+      column = "vh_spacing_cm_hr", focus = "Spacing corrected",
+      waiting = "Run spacing correction to see the corrections plot.",
+      subtitle = "HRM heat velocity before and after spacing correction",
+      marks = shiny::reactive(zero_flow_marks(project())),
+      filename = "spacing_correction"
+    )
 
     output$offsets <- DT::renderDT({
       x <- project()
@@ -220,6 +247,53 @@ mod_spacing_server <- function(id, project, status) {
       app_table(dist_tbl)
     })
   })
+}
+
+#' The offset a spacing model would remove, without recording a step
+#'
+#' Runs `sapfluxr::correct_spacing()` with the linear maths on a copy of the
+#' analysis: the offset is the same whichever maths is chosen.
+#'
+#' @param x A `sapflow` object after `find_zero_flow()`.
+#' @param model `"segment"` or `"gradient"`.
+#' @param edge For the gradient model: `"extend"` or `"zero"`.
+#' @return List with `data` (`datetime`, `sensor_position`, `before`: HRM
+#'   before spacing correction, `offset`; cm/hr), `minima` (segment model:
+#'   each segment's lowest reading, `datetime`, `sensor_position`, `value`),
+#'   `anchors` and `breaks`.
+#' @keywords internal
+#' @noRd
+spacing_offset_preview <- function(x, model = c("segment", "gradient"), edge = "extend") {
+  model <- match.arg(model)
+  y <- suppressWarnings(sapfluxr::correct_spacing(x, model = model, math = "linear",
+                                                  edge = edge))
+  v <- y$velocity
+  method <- x$zero_flow$reference$method %||% "HRM"
+  v <- v[v$method %in% method & v$sensor_position %in% c("outer", "inner") &
+           !is.na(v$datetime), , drop = FALSE]
+  offset <- v$zero_offset_cm_hr
+  before <- ifelse(is.na(offset), v$vh_spacing_cm_hr, v$vh_spacing_cm_hr + offset)
+  d <- data.frame(datetime = v$datetime, sensor_position = v$sensor_position,
+                  before = before, offset = offset, stringsAsFactors = FALSE)
+
+  minima <- NULL
+  breaks <- x$zero_flow$breaks
+  if (identical(model, "segment")) {
+    tz <- x$tree$site$tz %||% "UTC"
+    cuts <- as.numeric(as.POSIXct(as.character(sort(breaks)), tz = tz))
+    # Segments end at midnight starting each break date, as in correct_spacing().
+    seg <- findInterval(as.numeric(d$datetime), cuts, left.open = TRUE)
+    groups <- split(seq_len(nrow(d)), list(d$sensor_position, seg), drop = TRUE)
+    rows <- lapply(groups, function(i) {
+      i <- i[is.finite(d$before[i])]
+      if (length(i) == 0L) return(NULL)
+      j <- i[which.min(d$before[i])]
+      data.frame(datetime = d$datetime[j], sensor_position = d$sensor_position[j],
+                 value = d$before[j], stringsAsFactors = FALSE)
+    })
+    minima <- do.call(rbind, rows)
+  }
+  list(data = d, minima = minima, anchors = x$zero_flow$anchors, breaks = breaks)
 }
 
 #' Times to mark on the corrections plot

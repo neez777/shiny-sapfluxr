@@ -17,7 +17,7 @@ mod_wound_ui <- function(id) {
           ns("diameter_source"),
           label_help(
             "Wound diameter",
-            "From the wood properties uses the drill bit diameter plus the wound addition on each side, growing over time if a final diameter and dates are set (listed below). A fixed diameter applies one value to the whole record; it starts at the wood properties' initial diameter."
+            "From the wood properties uses the drill bit diameter plus the wound addition on each side, growing over time if a final diameter and dates are set (listed below), and going back to the starting size at each reinstallation. A fixed diameter applies one value to the whole record; it starts at the wood properties' initial diameter."
           ),
           choices = c("From the wood properties" = "wood", "A fixed diameter" = "fixed"),
           selected = "wood"
@@ -27,6 +27,45 @@ mod_wound_ui <- function(id) {
           ns = ns,
           shiny::numericInput(ns("wound_diameter"), "Fixed wound diameter (cm)",
                               value = NA, min = 0, step = 0.01)
+        ),
+        shiny::conditionalPanel(
+          condition = "input.diameter_source == 'wood'",
+          ns = ns,
+          shiny::uiOutput(ns("wound_settings")),
+          shiny::tags$h5(label_help(
+            "Reinstallations",
+            paste(
+              "Times the probe was taken out and put in a fresh hole. The wound",
+              "goes back to its starting size at each one. A wound diameter",
+              "measured when the probe came out sets how fast that wound grew;",
+              "leave it empty to use the growth rate of the last installation."
+            )
+          )),
+          shiny::fluidRow(
+            shiny::column(6, shiny::dateInput(ns("reinstall_date"), "Date")),
+            shiny::column(6, shiny::textInput(ns("reinstall_time"), "Time (HH:MM)", value = "12:00"))
+          ),
+          shiny::fluidRow(
+            shiny::column(
+              6,
+              shiny::numericInput(
+                ns("reinstall_diameter"),
+                label_help("Wound when removed (mm)", "Optional: the old wound's diameter measured when the probe came out."),
+                value = NA, min = 0, step = 0.1
+              )
+            ),
+            shiny::column(
+              6,
+              shiny::div(
+                style = "margin-top: 25px;",
+                shiny::actionButton(ns("add_reinstall"), "Add", icon = shiny::icon("plus"),
+                                    class = "btn-sm"),
+                shiny::actionButton(ns("remove_reinstall"), "Remove selected",
+                                    icon = shiny::icon("trash"), class = "btn-sm")
+              )
+            )
+          ),
+          DT::DTOutput(ns("reinstalls"))
         ),
         shiny::radioButtons(
           ns("math"),
@@ -50,34 +89,35 @@ mod_wound_ui <- function(id) {
           ),
           selected = ""
         ),
-        shiny::uiOutput(ns("wound_settings")),
         shiny::actionButton(
           ns("run"),
           "Correct",
           icon = shiny::icon("play"),
           class = "btn-primary"
         )
+      ),
+      shinydashboard::box(
+        width = NULL,
+        title = "Wound diameter",
+        status = "info",
+        solidHeader = TRUE,
+        shiny::plotOutput(ns("growth_plot"), height = "230px"),
+        help_text("The wound diameter the correction will use, from the settings above.")
       )
     ),
     shiny::column(
       8,
       shiny::uiOutput(ns("banner")),
-      shinydashboard::box(
-        width = NULL,
-        title = "Corrections",
-        status = "info",
-        solidHeader = TRUE,
-        plotly::plotlyOutput(ns("plot"), height = "500px")
-      ),
+      corrections_box_ui(ns),
       shinydashboard::box(
         width = NULL,
         title = "Wound correction",
         status = "info",
         solidHeader = TRUE,
-        DT::DTOutput(ns("summary")),
         help_text(
-          "The Peclet number is calculated here, before wound correction, and later used by sDMA."
-        )
+          "The Peclet number is calculated here, from the HRM velocity just before wound correction (after spacing correction), and later used by sDMA."
+        ),
+        DT::DTOutput(ns("summary"))
       )
     )
   )
@@ -139,45 +179,137 @@ mod_wound_server <- function(id, project, status) {
                                 selected = if (is.null(d)) "fixed" else "wood")
     })
 
-    shiny::observeEvent(input$run, {
+    # Reinstallations start at the wood properties' own and follow them when
+    # they change; the user adds and removes rows in between.
+    wood_table <- shiny::reactive(wood_reinstalls(project()))
+    reinstalls <- shiny::reactiveVal(empty_reinstalls())
+    # Running a step changes the analysis but not the wood: only a change to
+    # the wood's own reinstallations replaces the table.
+    last_wood <- shiny::reactiveVal(NULL)
+    shiny::observe({
+      wt <- wood_table()
+      if (identical(wt, shiny::isolate(last_wood()))) return()
+      last_wood(wt)
+      reinstalls(wt)
+    })
+
+    # The date picker opens on the record's first day.
+    first_day <- shiny::reactive({
+      x <- project()
+      dt <- if (!is.null(x) && is.data.frame(x$velocity)) x$velocity$datetime else NULL
+      dt <- dt[!is.na(dt)]
+      if (length(dt) == 0L) return(NULL)
+      as.Date(format(min(dt), "%Y-%m-%d"))
+    })
+    shown_day <- shiny::reactiveVal(NULL)
+    shiny::observe({
+      day <- first_day()
+      if (is.null(day) || identical(day, shiny::isolate(shown_day()))) return()
+      shown_day(day)
+      shiny::updateDateInput(session, "reinstall_date", value = day)
+    })
+
+    shiny::observeEvent(input$add_reinstall, {
+      day <- input$reinstall_date
+      tm <- trimws(input$reinstall_time %||% "")
+      if (length(day) == 0L || is.na(day)) {
+        notify("Choose the date of the reinstallation.", "error")
+        return()
+      }
+      if (!grepl("^[0-9]{1,2}:[0-9]{2}$", tm)) {
+        notify("Enter the time as HH:MM, for example 09:30.", "error")
+        return()
+      }
+      parts <- as.integer(strsplit(tm, ":", fixed = TRUE)[[1]])
+      if (parts[1] > 23 || parts[2] > 59) {
+        notify("Enter the time as HH:MM, for example 09:30.", "error")
+        return()
+      }
+      when <- sprintf("%s %02d:%02d", format(as.Date(day)), parts[1], parts[2])
+      tbl <- reinstalls()
+      if (when %in% tbl$datetime) {
+        notify("That reinstallation is already listed.", "warning")
+        return()
+      }
+      diam <- num_or_null(input$reinstall_diameter)
+      tbl <- rbind(tbl, data.frame(datetime = when,
+                                   diameter_mm = if (is.null(diam)) NA_real_ else diam,
+                                   stringsAsFactors = FALSE))
+      reinstalls(tbl[order(tbl$datetime), , drop = FALSE])
+      shiny::updateNumericInput(session, "reinstall_diameter", value = NA)
+    })
+
+    shiny::observeEvent(input$remove_reinstall, {
+      rows <- input$reinstalls_rows_selected
+      if (length(rows) == 0L) {
+        notify("Click the reinstallations to remove in the table first.", "warning")
+        return()
+      }
+      tbl <- reinstalls()
+      reinstalls(tbl[-rows, , drop = FALSE])
+    })
+
+    output$reinstalls <- DT::renderDT({
+      tbl <- reinstalls()
+      shown <- data.frame(
+        `Reinstalled` = tbl$datetime,
+        `Wound when removed (mm)` = ifelse(is.na(tbl$diameter_mm), "", format(tbl$diameter_mm)),
+        check.names = FALSE, stringsAsFactors = FALSE
+      )
+      DT::datatable(shown, rownames = FALSE, selection = "multiple",
+                    options = list(dom = "t", paging = FALSE,
+                                   language = list(emptyTable = "No reinstallations")))
+    })
+
+    # Arguments for correct_wound() and plot_data(x, "wound") from the
+    # settings; reinstallations are passed only when they differ from the
+    # wood properties' own.
+    wound_args <- shiny::reactive({
       fixed <- identical(input$diameter_source, "fixed")
-      if (fixed && is.null(num_or_null(input$wound_diameter))) {
+      args <- list(wound_diameter = if (fixed) num_or_null(input$wound_diameter) else NULL)
+      tbl <- reinstalls()
+      wood <- wood_table()
+      same <- identical(tbl$datetime, wood$datetime) &&
+        identical(tbl$diameter_mm, wood$diameter_mm)
+      if (!fixed && !same) {
+        args$reinstall_dates <- if (nrow(tbl) > 0L) tbl$datetime else character(0)
+        if (any(!is.na(tbl$diameter_mm))) args$reinstall_diameters <- tbl$diameter_mm
+      }
+      args
+    })
+
+    output$growth_plot <- shiny::renderPlot({
+      x <- project()
+      shiny::validate(shiny::need(!is.null(x) && !is.null(x$velocity),
+                                  "Calculate velocities to see the wound diameter."))
+      args <- wound_args()
+      fixed <- identical(input$diameter_source, "fixed")
+      shiny::validate(shiny::need(!fixed || !is.null(args$wound_diameter),
+                                  "Enter the wound diameter (cm)."))
+      d <- tryCatch(
+        do.call(sapfluxr::plot_data, c(list(x, "wound"), args)),
+        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
+      )
+      wound_growth_ggplot(d, fixed = fixed)
+    })
+
+    shiny::observeEvent(input$run, {
+      args <- wound_args()
+      if (identical(input$diameter_source, "fixed") && is.null(args$wound_diameter)) {
         notify("Enter the wound diameter (cm).", type = "error")
         return()
       }
-      args <- list(
-        wound_diameter = if (fixed) num_or_null(input$wound_diameter) else NULL,
-        math = input$math,
-        coefficients = text_or_null(input$coefficients)
-      )
+      args <- c(args, list(math = input$math, coefficients = text_or_null(input$coefficients)))
       run_step(project, "correct_wound", args, label = "Wound correction")
     })
 
-    time_zoom <- follow_time_zoom(session, session$ns("plot"))
-    output$plot <- plotly::renderPlotly({
-      x <- project()
-      shiny::req(x)
-      vel <- x$velocity
-      shiny::validate(
-        shiny::need(
-          !is.null(vel) && "vh_wound_cm_hr" %in% names(vel),
-          "Run wound correction to see the corrections plot."
-        )
-      )
-      d <- tryCatch(
-        sapfluxr::plot_data(x, "corrections", method = "HRM"),
-        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
-      )
-      p <- corrections_plotly(
-        d,
-        focus = "Wound corrected",
-        subtitle = "HRM heat velocity before and after wound correction",
-        source = session$ns("plot"),
-        filename = "wound_correction",
-        uirevision = "wound"
-      )
-      apply_time_zoom(p, time_zoom$range())
-    })
+    corrections_box_server(
+      input, output, session, project,
+      column = "vh_wound_cm_hr", focus = "Wound corrected",
+      waiting = "Run wound correction to see the corrections plot.",
+      subtitle = "HRM heat velocity before and after wound correction",
+      filename = "wound_correction"
+    )
 
     output$summary <- DT::renderDT({
       x <- project()
@@ -218,6 +350,70 @@ mod_wound_server <- function(id, project, status) {
       app_table(tbl)
     })
   })
+}
+
+#' An empty reinstallation table
+#'
+#' @return Data frame with `datetime` (text, YYYY-MM-DD HH:MM) and
+#'   `diameter_mm`.
+#' @keywords internal
+#' @noRd
+empty_reinstalls <- function() {
+  data.frame(datetime = character(0), diameter_mm = numeric(0), stringsAsFactors = FALSE)
+}
+
+#' Reinstallations in the wood properties
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return The reinstallation table (see `empty_reinstalls()`).
+#' @keywords internal
+#' @noRd
+wood_reinstalls <- function(x) {
+  wc <- if (!is.null(x) && !is.null(x$tree$wood)) x$tree$wood$wound_correction else NULL
+  dates <- wc$reinstall_dates
+  if (is.null(dates) || length(dates) == 0L) return(empty_reinstalls())
+  tz <- x$tree$site$tz %||% ""
+  when <- if (inherits(dates, "POSIXct")) {
+    format(dates, "%Y-%m-%d %H:%M", tz = tz)
+  } else {
+    format(as.POSIXct(as.character(dates), tz = tz), "%Y-%m-%d %H:%M")
+  }
+  diam <- wc$reinstall_measured_diameters
+  diam <- if (length(diam) == length(when)) as.numeric(diam) else rep(NA_real_, length(when))
+  out <- data.frame(datetime = when, diameter_mm = diam, stringsAsFactors = FALSE)
+  out[order(out$datetime), , drop = FALSE]
+}
+
+#' Plot of the wound diameter over time
+#'
+#' @param d Tibble from `sapfluxr::plot_data(x, "wound")`.
+#' @param fixed Whether the diameter is a fixed value.
+#' @return A ggplot.
+#' @keywords internal
+#' @noRd
+wound_growth_ggplot <- function(d, fixed = FALSE) {
+  d$wound_mm <- d$wound_diameter_cm * 10
+  reinstall <- attr(d, "reinstall_dates")
+  subtitle <- if (fixed) {
+    "Fixed wound diameter for the whole record"
+  } else if (length(reinstall) > 0L) {
+    "From the wood properties; dashed lines mark reinstallations"
+  } else {
+    "From the wood properties"
+  }
+  p <- ggplot2::ggplot(d, ggplot2::aes(x = datetime, y = wound_mm)) +
+    ggplot2::geom_line(colour = "#7B3294", linewidth = 0.8) +
+    ggplot2::labs(x = NULL, y = "Wound diameter (mm)", title = "Wound diameter",
+                  subtitle = subtitle) +
+    ggplot2::expand_limits(y = 0) +
+    ggplot2::theme_classic(base_size = 11) +
+    ggplot2::theme(plot.title = ggplot2::element_text(hjust = 0.5),
+                   plot.subtitle = ggplot2::element_text(hjust = 0.5))
+  if (length(reinstall) > 0L) {
+    p <- p + ggplot2::geom_vline(xintercept = reinstall, linetype = "dashed",
+                                 colour = "#4D4D4D")
+  }
+  p
 }
 
 #' Initial wound diameter from the wood properties

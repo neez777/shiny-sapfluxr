@@ -176,29 +176,7 @@ mod_zero_flow_ui <- function(id) {
               min = -12, max = 0, step = 0.5, value = c(-4, -1), post = " h"
             )
           ),
-          shiny::uiOutput(ns("window_status")),
-          setting_numeric(
-            ns("min_n_points"), "Fewest readings in the window",
-            "A night with fewer readings than this in the predawn window is not judged.",
-            min = 1, step = 1
-          )
-        ),
-        shiny::conditionalPanel(
-          condition = "input.approach == 'stable'",
-          ns = ns,
-          shiny::checkboxInput(ns("limit_anchors"), "Limit the number of zero-flow days", value = FALSE),
-          shiny::conditionalPanel(
-            condition = "input.limit_anchors",
-            ns = ns,
-            shiny::numericInput(
-              ns("max_anchors"),
-              label_help(
-                "Most zero-flow days",
-                "Choose at most this many of the nights that pass, those with the lowest mean predawn velocity first. The rest are still listed as candidates."
-              ),
-              value = 10, min = 1, step = 1
-            )
-          )
+          shiny::uiOutput(ns("window_status"))
         ),
         shiny::conditionalPanel(
           condition = "input.approach == 'stable' || input.approach == 'changepoint'",
@@ -256,6 +234,7 @@ mod_zero_flow_ui <- function(id) {
         title = "Zero flow",
         status = "info",
         solidHeader = TRUE,
+        plot_controls(elements = plot_elements_input(ns("plot_elements"))),
         plotly::plotlyOutput(ns("zero_flow_plot"), height = "460px"),
         help_text(
           "Drag to zoom and double-click to zoom out. Sources ticked on the left",
@@ -363,7 +342,6 @@ mod_zero_flow_server <- function(id, project, status) {
     settings <- follow_settings(
       session, project,
       numeric = c(
-        min_n_points = "zero_flow.min_n_points",
         min_segment_days = "zero_flow.min_segment_days",
         settle_hours = "zero_flow.cut_stem_settle_hours",
         criteria_ids
@@ -472,7 +450,6 @@ mod_zero_flow_server <- function(id, project, status) {
         if (!identical(mode, d$mode) || !is.null(setting_arg(window, d$window))) {
           args$predawn_window <- window
         }
-        args$min_n_points <- changed("min_n_points")
       }
       if (identical(approach, "stable")) {
         sources <- input$sources
@@ -483,7 +460,6 @@ mod_zero_flow_server <- function(id, project, status) {
         args$sources <- sources
         args$criteria <- criteria_arg(sources)
         args$min_segment_days <- changed("min_segment_days")
-        args$max_anchors <- if (isTRUE(input$limit_anchors)) num_or_null(input$max_anchors) else NULL
       } else if (identical(approach, "changepoint")) {
         args$min_segment_days <- changed("min_segment_days")
         args$penalty <- changed("penalty")
@@ -533,7 +509,7 @@ mod_zero_flow_server <- function(id, project, status) {
 
     # The inputs a search depends on, to tell when its results are out of date.
     search_ids <- c("approach", "sources", "predawn_mode", "static_window", "dawn_window",
-                    "min_n_points", "min_segment_days", "limit_anchors", "max_anchors",
+                    "min_segment_days",
                     "penalty", "dates", "cut_time", "settle_hours", "crit_soil_percentile",
                     "crit_dendro_rate_pct",
                     names(criteria_ids))
@@ -584,9 +560,13 @@ mod_zero_flow_server <- function(id, project, status) {
       n <- nrow(cd$table)
       text <- switch(
         cd$approach,
-        stable = sprintf(
-          "%d night(s) passed every test; the values are each source's predawn statistics. Highlighted rows are the ones the approach picks (spaced at least the fewest days apart); click rows, or points on the plot, to choose. \"Nights judged\" below shows every night, with the values that failed shaded.",
-          n
+        stable = paste0(
+          sprintf("%d night(s) passed every test", n),
+          zero_flow_source_counts(cd$daily),
+          ". The values are each source's predawn statistics. Highlighted rows ",
+          "are the ones the approach picks (spaced at least the fewest days ",
+          "apart); click rows, or points on the plot, to choose. \"Nights ",
+          "judged\" below shows every night, with the values that failed shaded."
         ),
         changepoint = sprintf(
           "%d changepoint(s) found. They are segment breaks, not zero-flow days, and are used as found.",
@@ -704,6 +684,7 @@ mod_zero_flow_server <- function(id, project, status) {
         source = plot_source,
         filename = paste0(x$tree$tree_id %||% "tree", "_zero_flow")
       )
+      p <- apply_plot_elements(p, input$plot_elements)
       apply_time_zoom(p, time_zoom$range())
     })
 
@@ -1166,4 +1147,30 @@ zero_flow_status <- function(text, warning = FALSE) {
     style = "padding: 6px 10px; font-size: 0.9em; margin-top: -6px;",
     shiny::icon(if (warning) "triangle-exclamation" else "clock"), " ", text
   )
+}
+
+#' How many nights each source passed on its own
+#'
+#' @param daily The per-night table of a stable-nights search.
+#' @return Text such as `" (sap flow passed 85 of 370 nights; VPD 191)"`, or
+#'   `""` when there is only one source.
+#' @keywords internal
+#' @noRd
+zero_flow_source_counts <- function(daily) {
+  if (!is.data.frame(daily)) return("")
+  pass_cols <- setdiff(grep("_pass$", names(daily), value = TRUE), "pass_all")
+  if (length(pass_cols) < 2L) return("")
+  labels <- c(velocity = "sap flow", vpd = "VPD", dendro = "dendrometer",
+              soil = "soil moisture", wind = "wind")
+  sources <- sub("_pass$", "", pass_cols)
+  counts <- vapply(pass_cols, function(col) {
+    judged <- paste0(sub("_pass$", "", col), "_judged")
+    ok <- daily[[col]] %in% TRUE
+    if (judged %in% names(daily)) ok <- ok & daily[[judged]] %in% TRUE
+    sum(ok)
+  }, numeric(1))
+  name <- ifelse(sources %in% names(labels), labels[sources], sources)
+  parts <- sprintf("%s %d", name, as.integer(counts))
+  parts[1] <- sprintf("%s passed %d of %d nights", name[1], as.integer(counts[1]), nrow(daily))
+  paste0(" (on its own, ", paste(parts, collapse = "; "), ")")
 }

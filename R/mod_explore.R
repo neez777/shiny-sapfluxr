@@ -113,6 +113,7 @@ mod_explore_ui <- function(id) {
         title = "Velocity",
         status = "info",
         solidHeader = TRUE,
+        plot_controls(elements = plot_elements_input(ns("elements"))),
         plotly::plotlyOutput(ns("plot"), height = "520px")
       )
     ),
@@ -394,6 +395,7 @@ mod_explore_server <- function(id, project) {
       }
 
       p <- do.call(classic_layout, layout_args)
+      p <- apply_plot_elements(p, input$elements)
       plot_drawn(TRUE)
       p <- apply_time_zoom(p, time_zoom$range())
       plotly::event_register(p, "plotly_click")

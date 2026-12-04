@@ -62,13 +62,13 @@ test_that("the example analysis runs through every page", {
     session$setInputs(`zero_flow-approach` = "stable", `zero_flow-sources` = c("velocity", "vpd"),
                       `zero_flow-predawn_mode` = "static",
                       `zero_flow-static_window` = zero_flow_slider_time(c(2, 6)),
-                      `zero_flow-min_n_points` = 4, `zero_flow-min_segment_days` = 7,
+                      `zero_flow-min_segment_days` = 7,
                       `zero_flow-find` = 1)
     session$setInputs(`zero_flow-add` = FALSE, `zero_flow-use` = 1)
     session$setInputs(`spacing-model` = "segment", `spacing-math` = "burgess", `spacing-run` = 1)
     session$setInputs(`wound-math` = "linear", `wound-run` = 1)
-    session$setInputs(`calibration-secondary` = "MHR", `calibration-threshold_mode` = "auto",
-                      `calibration-check_flow` = TRUE, `calibration-run` = 1)
+    session$setInputs(`calibration-secondary` = "MHR", `calibration-enhanced` = FALSE,
+                      `calibration-run` = 1)
     session$setInputs(`sdma-run` = 1)
     session$setInputs(`water_use-temperature` = "constant", `water_use-run_density` = 1)
     session$setInputs(`water_use-method` = "linear_decay", `water_use-sensors` = c("outer", "inner"),
@@ -77,7 +77,9 @@ test_that("the example analysis runs through every page", {
                       `water_use-min_completeness` = 0, `water_use-run_aggregate` = 1)
     # Values left at the settings stay out of the step calls (and the script).
     expect_null(step_args(project(), "find_zero_flow")$predawn_window)
-    expect_null(step_args(project(), "find_zero_flow")$min_n_points)
+    expect_null(step_args(project(), "find_zero_flow")$min_segment_days)
+    expect_null(step_args(project(), "calibrate_methods")$regression)
+    expect_null(step_args(project(), "calibrate_methods")$threshold)
     expect_null(step_args(project(), "integrate_flux")$methods)
     expect_null(step_args(project(), "aggregate_flux")$min_completeness)
 
@@ -91,6 +93,8 @@ test_that("the example analysis runs through every page", {
                       `explore-column` = "vh_cm_hr", `explore-methods` = c("HRM", "MHR"),
                       `explore-sensors` = c("outer", "inner"), `explore-show_flags` = TRUE,
                       `explore-show_vpd` = TRUE, `water_use-plot_level` = "daily",
+                      `water_use-plot_methods` = c("HRM", "MHR"),
+                      `quality-plot_methods` = c("HRM", "MHR"),
                       `export-table` = "daily")
     outputs <- c(
       "site-yaml_summary", "site-status",
@@ -107,7 +111,7 @@ test_that("the example analysis runs through every page", {
       "quality-flags_plot", "quality-flags_table", "quality-position_table",
       "zero_flow-zero_flow_plot", "zero_flow-anchors_table", "zero_flow-nights_table",
       "spacing-plot", "spacing-offsets", "wound-plot", "wound-summary", "wound-wound_settings",
-      "calibration-fits", "calibration-plot", "sdma-plot", "sdma-method_counts",
+      "calibration-threshold_controls", "calibration-diagnostics", "calibration-plot", "sdma-plot", "sdma-method_counts",
       "sdma-peclet_quantiles", "water_use-plot", "water_use-daily_table",
       "water_use-total_area", "water_use-rings_table", "explore-plot", "explore-pulse_info",
       "export-summary", "export-steps_table", "export-script_text", "export-table_info"

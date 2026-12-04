@@ -64,7 +64,8 @@ test_that("the corrections plot shows each stage once, with the page's step in f
   expect_equal(s$hrm, hrm$vh_wound_cm_hr)
   expect_equal(s$sdma, hrm$vh_sdma_cm_hr)
   b <- plotly::plotly_build(sdma_plotly(s))
-  expect_true(all(c("HRM, corrected", "MHR, calibrated", "sDMA") %in% trace_names(b)))
+  expect_true(all(c("HRM, corrected", "MHR, calibrated", "sDMA from HRM") %in%
+                    trace_names(b)))
 
   # Water use at every level.
   for (level in c("daily", "hourly", "tree", "density")) {
@@ -85,16 +86,27 @@ test_that("the corrections plot shows each stage once, with the page's step in f
   for (mod in list(mod_spacing_server, mod_wound_server, mod_calibration_server,
                    mod_sdma_server)) {
     shiny::testServer(mod, args = list(project = project, status = status), {
+      session$setInputs(stages = c("Spacing corrected", "Wound corrected"))
       expect_match(output$plot, "Heat velocity|Corrected HRM")
     })
   }
   shiny::testServer(mod_flux_server, args = list(project = project, status = status), {
-    session$setInputs(plot_level = "density")
+    session$flushReact()
+    expect_identical(plot_methods_offered(), c("HRM", "MHR"))
+    session$setInputs(plot_level = "density", plot_methods = "HRM", plot_layout = "together")
     expect_match(output$plot, "Sap flux density")
+    expect_match(output$plot, "HRM (inner)", fixed = TRUE)
+    expect_setequal(unique(plotted()$method), "HRM")
+  })
+  shiny::testServer(mod_quality_server, args = list(project = project, status = status), {
+    session$setInputs(plot_methods = "HRM", plot_layout = "separate", plot_elements = "title")
+    expect_match(output$flags_plot, "Quality flags")
+    expect_setequal(unique(plotted()$method), "HRM")
   })
 
   # A zoom on one plot sets the shared time window; the other plots draw it.
   shiny::testServer(mod_spacing_server, args = list(project = project, status = status), {
+    session$setInputs(stages = c("Spacing corrected", "Wound corrected"))
     zoom <- shared_time_zoom(session)
     expect_null(zoom())
     expect_match(output$plot, '"autorange":true')
@@ -167,21 +179,38 @@ test_that("calibration panels form a grid with each fit's equation", {
   expect_identical(b$x$layout$title$text, "No calibrated methods to show")
 })
 
-test_that("readings sDMA took from the secondary method are marked", {
-  d <- data.frame(datetime = as.POSIXct("2024-11-01", tz = "Australia/Perth") + 0:5 * 1800,
-                  sensor_position = "outer", hrm = 1:6, secondary = 1:6 + 0.5,
-                  sdma = c(1, 2, 3.5, 4.5, 5, 6),
-                  source = c("HRM", "HRM", "MHR", "MHR", "HRM", "HRM"))
+test_that("the sDMA line is coloured by the method each reading came from", {
+  d <- data.frame(datetime = as.POSIXct("2024-11-01", tz = "Australia/Perth") + 0:7 * 1800,
+                  sensor_position = "outer", hrm = 1:8, secondary = 1:8 + 0.5,
+                  sdma = c(1, 2, 3.5, 4.5, 5.5, 6.5, 7, 8),
+                  source = c("HRM", "HRM", "MHR", "MHR", "MHR", "MHR", "HRM", "HRM"))
   attr(d, "secondary") <- "MHR"
   b <- plotly::plotly_build(sdma_plotly(d))
-  used <- b$x$data[[which(trace_names(b) == "MHR used")]]
-  expect_equal(as.vector(unlist(used$y)), c(3.5, 4.5))
-  expect_identical(as.vector(unlist(used$x)), c("2024-11-01 01:00:00", "2024-11-01 01:30:00"))
-  expect_match(b$x$layout$title$text, "readings taken from MHR are marked")
+  tr <- function(name) b$x$data[[which(trace_names(b) == name)]]
+  # Each source keeps the readings either side of a switch, so the line joins
+  # up, and leaves a gap where the other source is used.
+  mhr <- tr("sDMA from MHR")
+  expect_equal(as.vector(unlist(mhr$y)), c(2, 3.5, 4.5, 5.5, 6.5, 7))
+  expect_identical(as.vector(unlist(mhr$x))[1], "2024-11-01 00:30:00")
+  expect_equal(as.vector(unlist(tr("sDMA from HRM")$y)), c(1, 2, 3.5, NA, 6.5, 7, 8))
+  cols <- method_colours(c("HRM", "MHR"))
+  line_of <- function(name) b$x$data[[which(trace_names(b) == name)]]$line$color
+  expect_identical(line_of("sDMA from MHR"), unname(cols[["MHR"]]))
+  expect_identical(line_of("sDMA from HRM"), unname(cols[["HRM"]]))
+  expect_match(b$x$layout$title$text, "coloured by the method")
+
   d$source <- "HRM"
   b <- plotly::plotly_build(sdma_plotly(d))
-  expect_false("MHR used" %in% trace_names(b))
-  expect_match(b$x$layout$title$text, "HRM is used throughout")
+  expect_false("sDMA from MHR" %in% trace_names(b))
+
+  # Sensors together: one panel, inner dotted.
+  d2 <- rbind(d, transform(d, sensor_position = "inner"))
+  attr(d2, "secondary") <- "MHR"
+  b <- plotly::plotly_build(sdma_plotly(d2, layout = "together"))
+  inner <- b$x$data[[which(trace_names(b) == "sDMA from HRM (inner)")]]
+  expect_identical(inner$line$dash, "dot")
+  b <- plotly::plotly_build(sdma_plotly(d2, layout = "inner"))
+  expect_false(any(grepl("outer", trace_names(b))))
 
   expect_null(zero_flow_marks(NULL))
   x <- list(zero_flow = list(anchors = data.frame(timestamp = as.POSIXct(NA)),

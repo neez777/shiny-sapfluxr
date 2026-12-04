@@ -140,18 +140,37 @@ mod_flux_ui <- function(id) {
         title = "Water use",
         status = "info",
         solidHeader = TRUE,
-        shiny::selectInput(
-          ns("plot_level"),
-          "Level",
-          choices = c(
-            "Daily totals" = "daily",
-            "Hourly totals" = "hourly",
-            "Whole-tree flow" = "tree",
-            "Sap flux density" = "density"
+        plot_controls(
+          left = shiny::fluidRow(
+            shiny::column(6, shiny::selectInput(
+              ns("plot_level"),
+              "Level",
+              choices = c(
+                "Daily totals" = "daily",
+                "Hourly totals" = "hourly",
+                "Whole-tree flow" = "tree",
+                "Sap flux density" = "density"
+              ),
+              selected = "daily"
+            )),
+            shiny::column(6, shiny::checkboxGroupInput(
+              ns("plot_methods"), "Methods to show", choices = character(0), inline = TRUE
+            ))
           ),
-          selected = "daily"
+          sensors = shiny::conditionalPanel(
+            condition = "input.plot_level == 'density'",
+            ns = ns,
+            plot_sensors_input(ns("plot_layout"))
+          ),
+          elements = plot_elements_input(ns("plot_elements"))
         ),
-        plotly::plotlyOutput(ns("plot"), height = "460px")
+        plotly::plotlyOutput(ns("plot"), height = "460px"),
+        plot_download(ns("download_plot")),
+        help_text(
+          "Drag to zoom and double-click to zoom out. The camera icon saves the plot",
+          "as an image. Sensors applies to sap flux density, the only level kept",
+          "per sensor."
+        )
       ),
       shinydashboard::box(
         width = NULL,
@@ -283,6 +302,58 @@ mod_flux_server <- function(id, project, status) {
       run_step(project, "aggregate_flux", args, label = "Aggregation")
     })
 
+    # Methods to show: those with water use, all ticked when they change.
+    flux_methods <- shiny::reactive({
+      x <- project()
+      fl <- if (!is.null(x)) x$flux else NULL
+      tabs <- Filter(is.data.frame, fl[c("density", "tree", "hourly", "daily")])
+      m <- unique(unlist(lapply(tabs, function(t) as.character(t$method))))
+      sort(m[!is.na(m)])
+    })
+    plot_methods_offered <- shiny::reactiveVal(NULL)
+    shiny::observe({
+      avail <- flux_methods()
+      if (identical(avail, shiny::isolate(plot_methods_offered()))) return()
+      plot_methods_offered(avail)
+      current <- shiny::isolate(input$plot_methods)
+      selected <- intersect(current, avail)
+      if (length(selected) == 0L) selected <- avail
+      shiny::updateCheckboxGroupInput(session, "plot_methods", choices = avail,
+                                      selected = selected, inline = TRUE)
+    })
+
+    plotted <- shiny::reactive({
+      x <- project()
+      shiny::req(x)
+      level <- input$plot_level %||% "daily"
+      shiny::validate(shiny::need(
+        !is.null(x$flux) && !is.null(x$flux[[level]]),
+        "Run the flux steps to see this level."
+      ))
+      d <- tryCatch(
+        sapfluxr::plot_data(x, "flux", level = level),
+        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
+      )
+      methods <- input$plot_methods
+      if (!is.null(methods) && "method" %in% names(d)) {
+        d <- d[as.character(d$method) %in% methods, , drop = FALSE]
+      }
+      d
+    })
+
+    output$download_plot <- shiny::downloadHandler(
+      filename = function() {
+        paste0(project()$tree$tree_id %||% "tree", "_water_use_",
+               input$plot_level %||% "daily", ".csv")
+      },
+      content = function(file) {
+        d <- as.data.frame(plotted())
+        is_time <- vapply(d, function(v) inherits(v, "POSIXct"), logical(1))
+        d[is_time] <- lapply(d[is_time], format, "%Y-%m-%d %H:%M:%S")
+        utils::write.csv(d, file, row.names = FALSE)
+      }
+    )
+
     time_zoom <- follow_time_zoom(session, session$ns("plot"))
     output$plot <- plotly::renderPlotly({
       x <- project()
@@ -302,11 +373,13 @@ mod_flux_server <- function(id, project, status) {
           paste0("Run the flux steps to see ", level_label, ".")
         )
       )
-      d <- tryCatch(
-        sapfluxr::plot_data(x, "flux", level = level),
-        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
-      )
-      p <- flux_plotly(d, level = level, source = session$ns("plot"))
+      shiny::validate(shiny::need(length(input$plot_methods) > 0L,
+                                  "Select at least one method to show."))
+      d <- plotted()
+      p <- flux_plotly(d, level = level, layout = input$plot_layout %||% "separate",
+                       source = session$ns("plot"),
+                       filename = paste0(x$tree$tree_id %||% "tree", "_water_use_", level))
+      p <- apply_plot_elements(p, input$plot_elements)
       apply_time_zoom(p, time_zoom$range())
     })
 
