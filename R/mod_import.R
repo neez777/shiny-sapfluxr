@@ -367,6 +367,16 @@ mod_import_ui <- function(id, kind) {
     } else {
       shiny::selectInput(ns("preset"), "Format", choices = preset_choices(info$reader))
     },
+    if (kind == "dendrometer") {
+      shiny::numericInput(
+        ns("scale"),
+        label_help(
+          "Micrometres per logged unit",
+          "Leave empty for the usual: TOMST dendrometers log counts of 0.2717 um (8 890 um over the counter's span), which are converted to micrometres; other files are kept as logged. Enter a number to convert another dendrometer's readings to micrometres, then click Read again."
+        ),
+        value = NA, min = 0, step = 0.0001
+      )
+    },
     shiny::checkboxInput(ns("map_columns"), "Choose the columns myself", FALSE),
     shiny::conditionalPanel("input.map_columns", ns = ns, shiny::uiOutput(ns("mapping"))),
     shiny::checkboxInput(
@@ -452,10 +462,66 @@ mod_import_ui <- function(id, kind) {
     shiny::verbatimTextOutput(ns("summary"))
   )
 
+  cleaning_box <- if (kind == "dendrometer") {
+    shinydashboard::box(
+      width = NULL, title = "Cleaning", status = "primary", solidHeader = TRUE,
+      collapsible = TRUE,
+      shiny::checkboxInput(
+        ns("clean"),
+        label_help(
+          "Clean the record",
+          "Removes sensor jumps, flags days when the sensor was not following the stem (not responding, settling in) and works out tree water deficit. The raw readings are kept. The zero-flow page uses the cleaned record."
+        ),
+        value = TRUE
+      ),
+      shiny::conditionalPanel(
+        "input.clean", ns = ns,
+        shiny::fluidRow(
+          shiny::column(6, shiny::numericInput(
+            ns("jump_k"),
+            label_help("Jump: times the usual change", setting_help(
+              "A change between two readings counts as a jump when it is this many times the 95th percentile of the changes in the 3 days either side. Larger finds fewer jumps."
+            )),
+            value = NA, min = 1, step = 0.5
+          )),
+          shiny::column(6, shiny::numericInput(
+            ns("min_jump_steps"),
+            label_help("Jump: at least (sensor steps)", setting_help(
+              "A jump must also be at least this many sensor steps (the smallest change the record shows)."
+            )),
+            value = NA, min = 1, step = 1
+          ))
+        ),
+        shiny::fluidRow(
+          shiny::column(6, shiny::numericInput(
+            ns("flat_steps"),
+            label_help("Flat day: swing at most (steps)", setting_help(
+              "A day whose swing (largest minus smallest reading) is at most this many sensor steps is flat. A week of flat days in a row means the sensor is not responding; shorter quiet spells, as in cool wet weather, are kept."
+            )),
+            value = NA, min = 0, step = 1
+          )),
+          shiny::column(6, shiny::numericInput(
+            ns("settle_days"),
+            label_help("Settled after (days)", setting_help(
+              "After installation, a gap or a week of flat days, days are flagged as settling in until this many days in a row each move and, together, show no steady trend one way (a band bedding in ramps the same way day after day)."
+            )),
+            value = NA, min = 1, step = 1
+          ))
+        ),
+        shiny::uiOutput(ns("cleaning_summary")),
+        shiny::tags$h5(label_help(
+          "Jumps found",
+          "Each jump moved the record and stayed moved for a day either side. Highlighted rows are removed from every later reading; click a row to keep that jump instead, for example when the band slipped back to the stem's true size."
+        )),
+        DT::DTOutput(ns("jumps_table"))
+      )
+    )
+  }
+
   shiny::tagList(
     shiny::fluidRow(
       shiny::column(5, file_box, drift_box),
-      shiny::column(7, series_box, summary_box)
+      shiny::column(7, series_box, summary_box, cleaning_box)
     ),
     shiny::fluidRow(
       shinydashboard::box(
@@ -596,7 +662,8 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
         weather = function() sapfluxr::read_weather(path, preset = preset, col_map = map,
                                                     datetime_format = fmt),
         series = function() sapfluxr::read_series(path, variable = kind, preset = preset,
-                                                  col_map = map, datetime_format = fmt)
+                                                  col_map = map, datetime_format = fmt,
+                                                  scale = num_or_null(input$scale))
       )
       result <- shiny::withProgress(message = paste("Reading", info$title), value = 0.5,
                                     capture_conditions(call_reader))
@@ -814,6 +881,75 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       )
     )
 
+    # Dendrometer cleaning -----------------------------------------------------
+    kept_jumps <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(clock$aligned(), kept_jumps(NULL), ignoreInit = TRUE)
+    cleaned <- shiny::reactive({
+      d <- clock$aligned()
+      if (kind != "dendrometer" || is.null(d) || !isTRUE(input$clean)) return(d)
+      args <- list(
+        jump_k = num_or_null(input$jump_k),
+        min_jump_steps = num_or_null(input$min_jump_steps),
+        flat_steps = num_or_null(input$flat_steps),
+        settle_days = num_or_null(input$settle_days),
+        keep_jumps = kept_jumps()
+      )
+      result <- capture_conditions(function() {
+        do.call(sapfluxr::clean_dendro, c(list(d), args), quote = TRUE)
+      })
+      if (!report_conditions(result)) return(d)
+      result$value
+    })
+
+    jumps <- shiny::reactive({
+      d <- cleaned()
+      if (is.null(d) || !"jump" %in% names(d)) return(NULL)
+      sapfluxr::dendro_jumps(d)
+    })
+
+    output$cleaning_summary <- shiny::renderUI({
+      d <- cleaned()
+      shiny::req(d, "quality_flag" %in% names(d))
+      tz <- attr(d$datetime, "tzone") %||% "UTC"
+      bad <- d[d$quality_flag %in% "SUSPECT", , drop = FALSE]
+      count_days <- function(why) {
+        length(unique(as.Date(bad$datetime[bad$flag_reason %in% why], tz = tz)))
+      }
+      j <- jumps()
+      n_removed <- if (is.null(j)) 0L else sum(j$removed)
+      unit <- unique(stats::na.omit(d$unit))[1] %||% "units"
+      step <- unique(stats::na.omit(d$resolution))[1]
+      help_text(sprintf(
+        "Sensor step %s %s. %d jump%s found, %d removed. Days flagged: %d not responding, %d settling in (shown paler on the Trim days page).",
+        format(signif(step, 3)), unit, if (is.null(j)) 0L else nrow(j),
+        if (!is.null(j) && nrow(j) == 1L) "" else "s", n_removed,
+        count_days("not responding"), count_days("settling in")
+      ))
+    })
+
+    output$jumps_table <- DT::renderDT({
+      j <- jumps()
+      shiny::validate(shiny::need(!is.null(j) && nrow(j) > 0L, "No jumps found."))
+      unit <- unique(stats::na.omit(cleaned()$unit))[1] %||% "units"
+      shown <- data.frame(
+        When = format(j$datetime, "%Y-%m-%d %H:%M"),
+        Size = signif(j$size, 3),
+        check.names = FALSE
+      )
+      names(shown)[2] <- paste0("Size (", unit, ")")
+      DT::datatable(shown, rownames = FALSE,
+                    selection = list(mode = "multiple", selected = which(j$removed)),
+                    options = list(dom = "tip", pageLength = 8))
+    })
+
+    shiny::observeEvent(input$jumps_table_rows_selected, {
+      j <- jumps()
+      if (is.null(j) || nrow(j) == 0L) return()
+      keep <- j$datetime[!seq_len(nrow(j)) %in% input$jumps_table_rows_selected]
+      now <- if (length(keep)) keep else NULL
+      if (!identical(format(now), format(kept_jumps()))) kept_jumps(now)
+    }, ignoreNULL = FALSE, ignoreInit = TRUE)
+
     output$summary <- shiny::renderText({
       shiny::req(raw())
       d <- clock$aligned()
@@ -826,7 +962,7 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
 
     shiny::reactive({
       if (is.null(raw())) return(NULL)
-      d <- clock$aligned()
+      d <- cleaned()
       if (is.null(d)) return(NULL)
       list(
         kind = source_kind(),

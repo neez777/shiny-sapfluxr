@@ -57,6 +57,70 @@ selection_shape <- function(rng) {
   ))
 }
 
+#' Days a cleaned dendrometer record flags as unusable
+#'
+#' `sapfluxr::clean_dendro()` marks readings `"SUSPECT"` on days when the
+#' sensor was not following the stem (not responding, settling in). The
+#' timeline shows those days lighter: there are data, but they are likely
+#' not usable.
+#'
+#' @param sources Named list of loaded sources, labelled as on the timeline.
+#' @param tz Time zone of the calendar days, or `NULL` for the data's own.
+#' @return Data frame of `source`, `date` and `reason`; no rows when nothing
+#'   is flagged.
+#' @keywords internal
+#' @noRd
+flagged_series_days <- function(sources, tz = NULL) {
+  out <- data.frame(source = character(), date = as.Date(character()),
+                    reason = character(), stringsAsFactors = FALSE)
+  for (nm in names(sources)) {
+    d <- sources[[nm]]
+    if (!is.data.frame(d) || !all(c("quality_flag", "datetime") %in% names(d))) next
+    bad <- d[d$quality_flag %in% "SUSPECT", , drop = FALSE]
+    if (nrow(bad) == 0L) next
+    zone <- tz %||% attr(d$datetime, "tzone") %||% "UTC"
+    day <- as.Date(bad$datetime, tz = zone)
+    reason <- if ("flag_reason" %in% names(bad)) bad$flag_reason else rep(NA_character_, nrow(bad))
+    first <- !duplicated(day)
+    out <- rbind(out, data.frame(source = nm, date = day[first], reason = reason[first],
+                                 stringsAsFactors = FALSE))
+  }
+  out
+}
+
+#' Hover text for a flagged run of days
+#'
+#' @param reason The flag reason from `sapfluxr::clean_dendro()`.
+#' @return Character scalar.
+#' @keywords internal
+#' @noRd
+timeline_flag_text <- function(reason) {
+  if (length(reason) != 1L || is.na(reason)) reason <- ""
+  switch(
+    reason,
+    "not responding" = "Data, likely not usable: sensor not responding (daily swing within its resolution)",
+    "settling in" = "Data, likely not usable: sensor settling in (no regular daily cycle yet)",
+    "Data, likely not usable"
+  )
+}
+
+#' Help text explaining flagged dendrometer days
+#'
+#' @return Character scalar.
+#' @keywords internal
+#' @noRd
+timeline_flag_help <- function() {
+  paste(
+    "Cleaning the dendrometer record flags days when the sensor was not following the stem.",
+    "Not responding: the daily swing stayed within the sensor's resolution for a week or more,",
+    "as when the band is loose or the logger stopped recording.",
+    "Settling in: after installation or a gap, the band beds in and the record ramps rather",
+    "than cycling each day.",
+    "The readings are kept, but these days are left out of the dendrometer's zero-flow test",
+    "and of its tree water deficit. Hover over a bar for the reason."
+  )
+}
+
 #' Rename source entries to readable display labels
 #'
 #' @param sources Named list of loaded sources.
@@ -327,23 +391,44 @@ mod_trim_server <- function(id, sources, site) {
       )
     })
 
+    flagged <- shiny::reactive({
+      s <- loaded()
+      shiny::req(length(s) > 0L)
+      flagged_series_days(label_sources(s), tz = if (is.null(site())) NULL else site()$tz)
+    })
+
     # Timeline ----------------------------------------------------------------
     segments <- shiny::reactive({
       av <- availability()
       shiny::req(av)
       thr <- input$min_complete
       labels <- unique(av$source)
+      fl <- flagged()
       rows <- lapply(seq_along(labels), function(i) {
         a <- av[av$source == labels[i], , drop = FALSE]
         status <- ifelse(!is.na(a$completeness) & a$completeness >= thr, "complete",
                          ifelse(a$n > 0, "partial", "gap"))
+        f <- fl[fl$source == labels[i], , drop = FALSE]
+        hit <- match(a$date, f$date)
+        is_flagged <- !is.na(hit) & a$n > 0
+        reason <- f$reason[hit]
+        if (length(status) == length(is_flagged)) status[is_flagged] <- "suspect"
+        colour <- timeline_colours[(i - 1L) %% length(timeline_colours) + 1L]
         out <- lapply(c("complete", "partial"), function(st) {
           r <- day_runs(a$date[status == st])
           if (nrow(r) == 0L) return(NULL)
           data.frame(row = labels[i], status = st, start = r$start, end = r$end,
-                     colour = timeline_colours[(i - 1L) %% length(timeline_colours) + 1L],
-                     stringsAsFactors = FALSE)
+                     colour = colour, reason = NA_character_, stringsAsFactors = FALSE)
         })
+        # Flagged days, one run per reason.
+        for (why in unique(reason[is_flagged])) {
+          r <- day_runs(a$date[is_flagged & reason %in% why])
+          if (nrow(r) == 0L) next
+          out[[length(out) + 1L]] <- data.frame(
+            row = labels[i], status = "suspect", start = r$start, end = r$end,
+            colour = colour, reason = why %||% NA_character_, stringsAsFactors = FALSE
+          )
+        }
         do.call(rbind, out)
       })
       seg <- do.call(rbind, rows)
@@ -352,7 +437,8 @@ mod_trim_server <- function(id, sources, site) {
       if (nrow(common) > 0L) {
         seg <- rbind(seg, data.frame(row = "All sources", status = "complete",
                                      start = common$start, end = common$end,
-                                     colour = "#2ca02c", stringsAsFactors = FALSE))
+                                     colour = "#2ca02c", reason = NA_character_,
+                                     stringsAsFactors = FALSE))
       }
       list(seg = seg, rows = c(labels, "All sources"))
     })
@@ -367,18 +453,22 @@ mod_trim_server <- function(id, sources, site) {
       p <- plotly::plot_ly(source = src, type = "scatter", mode = "lines",
                            height = 90 + 50 * length(rows))
       if (!is.null(seg) && nrow(seg) > 0L) {
-        keys <- paste(seg$row, seg$status, sep = "|")
+        keys <- paste(seg$row, seg$status, seg$reason, sep = "|")
         for (key in unique(keys)) {
           d <- seg[keys == key, , drop = FALSE]
           partial <- d$status[1] == "partial"
+          suspect <- d$status[1] == "suspect"
           n_days <- as.numeric(d$end - d$start) + 1
+          label <- if (suspect) {
+            timeline_flag_text(d$reason[1])
+          } else if (partial) "Partly covered" else "Complete"
+          # Partly covered days are lighter; flagged days lighter still.
+          alpha <- if (suspect) "33" else if (partial) "59" else ""
           p <- plotly::add_segments(
             p, data = d, mode = "lines", x = ~format(start), xend = ~format(end + 1), y = ~row, yend = ~row,
-            line = list(width = 18,
-                        color = if (partial) paste0(d$colour[1], "59") else d$colour[1]),
+            line = list(width = 18, color = paste0(d$colour[1], alpha)),
             showlegend = FALSE, hoverinfo = "text",
-            text = sprintf("%s<br>%s: %s to %s (%d day%s)", d$row,
-                           if (partial) "Partly covered" else "Complete",
+            text = sprintf("%s<br>%s: %s to %s (%d day%s)", d$row, label,
                            format(d$start), format(d$end), n_days,
                            ifelse(n_days == 1, "", "s"))
           )
@@ -432,12 +522,21 @@ mod_trim_server <- function(id, sources, site) {
     })
 
     output$legend_note <- shiny::renderUI({
+      has_flags <- nrow(flagged()) > 0L
       segments()
-      help_text(
-        style = "margin-top: 8px;",
-        "Solid bars: days with enough data. Pale bars: days with some data but below the",
-        sprintf("%d%% threshold. Blank: no data. The green band marks the chosen period.",
-                input$min_complete)
+      shiny::tagList(
+        help_text(
+          style = "margin-top: 8px;",
+          "Solid bars: days with enough data. Pale bars: days with some data but below the",
+          sprintf("%d%% threshold. Blank: no data. The green band marks the chosen period.",
+                  input$min_complete)
+        ),
+        if (has_flags) {
+          help_text(label_help(
+            "Faintest bars: dendrometer days with data that are likely not usable.",
+            timeline_flag_help()
+          ))
+        }
       )
     })
 

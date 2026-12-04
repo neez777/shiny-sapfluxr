@@ -85,6 +85,36 @@ test_that("dendrometer and soil tables combine with a recorded rbind", {
   expect_null(combine_series(list(NULL, NULL)))
 })
 
+test_that("a cleaned dendrometer combines with soil, keeping its extra columns", {
+  d <- sapfluxr::read_series(example_file_path("Sample_Dendrometer_Data.csv"), "dendrometer")
+  s <- sapfluxr::read_series(example_file_path("Sample_SoilMoisture_Data.csv"), "soil_moisture")
+  d <- sapfluxr::clean_dendro(set_source_name(d, "dendro.csv"))
+  s <- set_source_name(s, "soil.csv")
+  both <- combine_series(list(d, s))
+  expect_true(all(c("value_clean", "twd", "quality_flag") %in% names(both)))
+  is_soil <- both$variable == "soil_moisture"
+  expect_true(all(is.na(both$twd[is_soil])))
+  expect_type(both$quality_flag, "character")
+  call <- attr(both, "sapfluxr_call")
+  expect_identical(deparse(call[[1]]), "dplyr::bind_rows")
+  expect_identical(as.character(call[[2]][[1]]), "clean_dendro")
+})
+
+test_that("flagged dendrometer days are listed once per source and day", {
+  t <- as.POSIXct("2024-11-01 00:00", tz = "UTC") + seq(0, 3 * 86400 - 900, by = 900)
+  d <- data.frame(datetime = t, quality_flag = "OK", flag_reason = NA_character_)
+  first_day <- as.Date(t, tz = "UTC") == as.Date("2024-11-01")
+  d$quality_flag[first_day] <- "SUSPECT"
+  d$flag_reason[first_day] <- "settling in"
+  flagged <- flagged_series_days(list(Dendrometer = d, Weather = data.frame(x = 1)))
+  expect_identical(nrow(flagged), 1L)
+  expect_identical(flagged$source, "Dendrometer")
+  expect_identical(flagged$date, as.Date("2024-11-01"))
+  expect_identical(flagged$reason, "settling in")
+  expect_match(timeline_flag_text("settling in"), "settling in")
+  expect_match(timeline_flag_text(NA), "likely not usable")
+})
+
 test_that("the script uses bare file names for session settings", {
   dir <- normalizePath(tempfile("session_"), winslash = "/", mustWork = FALSE)
   dir.create(dir)

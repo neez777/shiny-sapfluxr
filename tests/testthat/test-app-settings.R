@@ -184,8 +184,16 @@ test_that("other sources are drawn on right-hand axes with their zeros aligned",
   x$series <- dendro
   overlays <- zero_flow_overlays(x, c("velocity", "vpd", "dendro", "wind"))
   expect_identical(vapply(overlays, `[[`, "", "name"),
-                   c("VPD (kPa)", "Dendrometer, change from median (um)"))
+                   c("VPD (kPa)", "Dendrometer, change from median (\u00b5m)"))
   expect_lt(abs(stats::median(overlays[[2]]$data$value)), 1e-8)
+
+  # A cleaned record is drawn as its tree water deficit, marked as cleaned.
+  cleaned <- sapfluxr::clean_dendro(dendro)
+  x_clean <- x
+  x_clean$series <- cleaned
+  clean_overlay <- zero_flow_overlays(x_clean, "dendro")[[1]]
+  expect_identical(clean_overlay$name, "Dendrometer TWD, cleaned (\u00b5m)")
+  expect_equal(clean_overlay$data$value, cleaned$twd)
 
   series <- data.frame(datetime = x$weather$datetime, value = sin(seq_along(x$weather$datetime) / 30))
   b <- plotly::plotly_build(zero_flow_plotly(series, overlays = overlays))

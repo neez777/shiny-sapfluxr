@@ -109,7 +109,10 @@ mod_zero_flow_ui <- function(id) {
                 "week around that night). 5 means the stem moved by no more than",
                 "5% of its daily swing in any hour: it has stopped swelling. A",
                 "percentage, so any dendrometer's units and scale work, and the",
-                "swing follows the seasons."
+                "swing follows the seasons. A change within one sensor step per hour",
+                "also passes: the sensor cannot show anything smaller. With a cleaned",
+                "record the test uses the jump-corrected values, and nights flagged",
+                "as not responding or settling in are decided by the other sources."
               )),
               value = NA, min = 0, step = 0.5
             )
@@ -144,8 +147,8 @@ mod_zero_flow_ui <- function(id) {
           shiny::radioButtons(
             ns("predawn_mode"),
             label_help("Predawn window", setting_help(
-              "The hours judged each night (stable nights) and searched for the",
-              "lowest velocity on each zero-flow day. Fixed clock hours judges",
+              "The hours judged each night (stable nights) and averaged for the",
+              "offset on each zero-flow day. Fixed clock hours judges",
               "the same hours every night. Hours before dawn moves the window",
               "with the sunrise, which suits long records where dawn shifts",
               "with the season; dawn is found for each day at the site's",
@@ -191,7 +194,7 @@ mod_zero_flow_ui <- function(id) {
               ns("max_anchors"),
               label_help(
                 "Most zero-flow days",
-                "Choose at most this many of the nights that pass, those with the lowest predawn velocity first. The rest are still listed as candidates."
+                "Choose at most this many of the nights that pass, those with the lowest mean predawn velocity first. The rest are still listed as candidates."
               ),
               value = 10, min = 1, step = 1
             )
@@ -202,7 +205,7 @@ mod_zero_flow_ui <- function(id) {
           ns = ns,
           setting_numeric(
             ns("min_segment_days"), "Fewest days between zero-flow days",
-            "Stable nights: the days chosen to start with are at least this far apart, keeping those with the lowest predawn velocity first; every night that passes is still listed. Changepoints: the shortest segment between breaks.",
+            "Stable nights: the days chosen to start with are at least this far apart, keeping those with the lowest mean predawn velocity first; every night that passes is still listed. Changepoints: the shortest segment between breaks.",
             min = 1, step = 1
           )
         ),
@@ -259,6 +262,23 @@ mod_zero_flow_ui <- function(id) {
           "are drawn on the right-hand axes with their zeros level with the",
           "velocity's zero; while they are shown, zooming is in time only. Click",
           "a candidate day's point to use it or leave it out."
+        ),
+        shiny::conditionalPanel(
+          condition = "input.sources && input.sources.indexOf('dendro') > -1",
+          ns = ns,
+          help_text(label_help(
+            "The dendrometer line is not the raw measurement.",
+            paste(
+              "When the record was cleaned on the Dendrometer page, it is shown as tree water",
+              "deficit: the largest stem size reached so far minus the current size, after",
+              "sensor jumps were removed. 0 means the stem is as full as it has been; higher",
+              "values are a growing deficit. Days flagged as not responding or settling in are",
+              "left out (gaps in the line). The zero-flow test uses the same cleaned record but",
+              "looks for a plateau (the stem has stopped changing before dawn), not for a",
+              "deficit of 0: in dry soil the stem may never refill fully even when sap flow has",
+              "stopped. An uncleaned record is shown as its change from its median."
+            )
+          ))
         )
       ),
       shinydashboard::box(
@@ -755,7 +775,7 @@ find_zero_flow_candidates <- function(x, args) {
       if (length(passed) == 0L) {
         anchors[0, c("date", "timestamp", "vh_value")]
       } else {
-        # The lowest predawn velocity on every night that passed, found the
+        # The mean predawn velocity on every night that passed, found the
         # same way as for the nights the approach picks.
         all <- sapfluxr::find_zero_flow(
           x, approach = "manual", dates = passed,
@@ -942,10 +962,10 @@ zero_flow_stat_table <- function(daily, columns, dates = NULL) {
 
 #' The candidate a click on the zero-flow plot points at
 #'
-#' A candidate's point sits on the velocity line, so plotly often reports
+#' A candidate's point sits close to the velocity line, so plotly often reports
 #' the click on the line instead of the point. A click on a point carries the
 #' candidate's date; a click on the line counts when it is within two hours
-#' of a candidate's lowest predawn velocity.
+#' of a candidate's anchor (the middle of its predawn window).
 #'
 #' @param ev Plotly click event data (a data frame with `x` and, for a
 #'   point, `customdata`).
@@ -992,9 +1012,11 @@ zero_flow_reference <- function(x) {
 #'
 #' VPD and wind come from the weather data; soil moisture and the
 #' dendrometer from the first matching logger series (as `find_zero_flow()`
-#' uses). The dendrometer is drawn as its change from its median, so its
-#' large, arbitrary offset does not hide the daily swing. Sources with no
-#' data are left out.
+#' uses). A dendrometer cleaned by `sapfluxr::clean_dendro()` is drawn as
+#' its tree water deficit (running maximum minus the jump-corrected record,
+#' leaving out flagged days), whose zero is a fully refilled stem; an
+#' uncleaned one as its change from its median, so its large, arbitrary
+#' offset does not hide the daily swing. Sources with no data are left out.
 #'
 #' @param x A `sapflow` object.
 #' @param sources Chosen source names.
@@ -1015,6 +1037,10 @@ zero_flow_overlays <- function(x, sources) {
     if (nrow(s) == 0L) return(NULL)
     s <- s[s$series == unique(s$series)[1], , drop = FALSE]
     out <- data.frame(datetime = s$datetime, value = s$value)
+    if ("twd" %in% names(s)) {
+      out$value <- s$twd
+      attr(out, "cleaned") <- TRUE
+    }
     attr(out, "unit") <- if ("unit" %in% names(s)) unique(stats::na.omit(s$unit))[1]
     out
   }
@@ -1035,9 +1061,16 @@ zero_flow_overlays <- function(x, sources) {
       },
       dendro = {
         d <- series("dendrometer")
-        if (!is.null(d)) d$value <- d$value - stats::median(d$value, na.rm = TRUE)
-        list(name = paste0("Dendrometer, change from median (", unit_label(d, "units"), ")"),
-             colour = "#009E73", data = d)
+        unit <- unit_label(d, "units")
+        if (identical(unit, "um")) unit <- "\u00b5m"
+        if (isTRUE(attr(d, "cleaned"))) {
+          list(name = paste0("Dendrometer TWD, cleaned (", unit, ")"),
+               colour = "#009E73", data = d)
+        } else {
+          if (!is.null(d)) d$value <- d$value - stats::median(d$value, na.rm = TRUE)
+          list(name = paste0("Dendrometer, change from median (", unit, ")"),
+               colour = "#009E73", data = d)
+        }
       },
       NULL
     )

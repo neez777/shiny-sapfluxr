@@ -69,7 +69,10 @@ example_file_path <- function(name) {
 #' Combine dendrometer and soil moisture tables into one series table
 #'
 #' The recorded calls are combined too, so the exported script rebuilds the
-#' table with `rbind()`.
+#' table: with `rbind()` when the tables share the standard series columns,
+#' or with `dplyr::bind_rows()` when one carries more (a dendrometer record
+#' cleaned by `sapfluxr::clean_dendro()`), which fills the others' missing
+#' columns with `NA`.
 #'
 #' @param parts List of series tables, some possibly `NULL`.
 #' @return One table, or `NULL` when there is none.
@@ -80,16 +83,27 @@ combine_series <- function(parts) {
   if (length(parts) == 0) return(NULL)
   if (length(parts) == 1) return(parts[[1]])
   calls <- lapply(parts, attr, "sapfluxr_call")
-  columns <- c("datetime", "series", "variable", "value", "unit")
+  standard <- c("datetime", "series", "variable", "value", "unit")
+  extra <- setdiff(unique(unlist(lapply(parts, names))), standard)
+  columns <- c(standard, extra)
   tables <- lapply(parts, function(p) {
-    p <- as.data.frame(p)[columns]
+    p <- as.data.frame(p)
+    for (col in setdiff(columns, names(p))) {
+      has_col <- which(vapply(parts, function(q) col %in% names(q), logical(1)))[1]
+      template <- parts[[has_col]][[col]]
+      p[[col]] <- template[NA_integer_][rep(1L, nrow(p))]
+    }
+    p <- p[columns]
     attr(p, "sapfluxr_call") <- NULL
     p
   })
   out <- do.call(rbind, tables)
   if (all(vapply(calls, is.language, logical(1)))) {
-    calls <- lapply(calls, function(cl) call("[", cl, columns))
-    attr(out, "sapfluxr_call") <- as.call(c(list(as.name("rbind")), calls))
+    attr(out, "sapfluxr_call") <- if (length(extra) == 0L) {
+      as.call(c(list(as.name("rbind")), lapply(calls, function(cl) call("[", cl, standard))))
+    } else {
+      as.call(c(list(quote(dplyr::bind_rows)), calls))
+    }
   }
   out
 }
