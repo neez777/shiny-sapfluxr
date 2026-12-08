@@ -288,7 +288,18 @@ test_that("the Explore figures draw from the most processed sap flow", {
 
     session$setInputs(figure = "diel", source = "density", sensors = "outer")
     expect_identical(unique(figure_plot()$data$sensor_position), "outer")
-    session$setInputs(methods = character(0))
+
+    # The radial profile uses whole-tree flow, whichever source was chosen.
+    session$setInputs(figure = "radial_profile", methods = "HRM")
+    p <- figure_plot()
+    expect_s3_class(p, "ggplot")
+    expect_true(all(c("ring", "share") %in% names(p$data)))
+    expect_equal(sum(p$data$share), 1)
+    days <- record_days()
+    session$setInputs(period = c(days[1], days[1]))
+    expect_equal(attr(figure_plot()$data, "dates"), c(days[1], days[1]))
+
+    session$setInputs(figure = "diel", methods = character(0))
     expect_error(figure_plot(), "Select at least one method")
   })
 

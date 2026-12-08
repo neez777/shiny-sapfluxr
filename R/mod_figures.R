@@ -10,8 +10,14 @@ figure_choices <- c(
   "Seasonal course" = "seasonal",
   "Night/day ratio" = "night_day",
   "Hysteresis loops" = "hysteresis",
-  "Sap flow and dendrometer" = "dendro_flux"
+  "Sap flow and dendrometer" = "dendro_flux",
+  "Radial profile" = "radial_profile"
 )
+
+#' Figures drawn from whole-tree sap flow and its sapwood rings
+#' @keywords internal
+#' @noRd
+ring_figures <- "radial_profile"
 
 #' What each figure shows
 #' @keywords internal
@@ -45,6 +51,16 @@ figure_help <- c(
     "Sap flow above stem radius change (from the first reading) and tree",
     "water deficit, over the time both were recorded. Tree water deficit",
     "needs the Sensor checks on the Dendrometer page."
+  ),
+  radial_profile = paste(
+    "Sap flux density by depth from the cambium, as the Water use page",
+    "integrated it: each ring's horizontal line is its level (its sensor's",
+    "mean over the days chosen; for sapwood beyond the deepest sensor, half",
+    "that value under linear decay). Each ring is labelled with its share of",
+    "tree water use. The dashed curve is a simulated profile that rises from",
+    "zero at the cambium and falls to zero at the heartwood, fitted so the",
+    "area under it in each ring is close to the area under the ring's line.",
+    "It is for comparison and is not used in the totals."
   )
 )
 
@@ -82,13 +98,19 @@ mod_figures_ui <- function(id) {
     solidHeader = TRUE,
     shiny::fluidRow(
       shiny::column(3, shiny::selectInput(ns("figure"), "Figure", choices = figure_choices)),
-      shiny::column(3, shiny::selectInput(ns("source"), "Sap flow", choices = character(0))),
+      shiny::column(
+        3,
+        shiny::conditionalPanel(
+          "input.figure != 'radial_profile'", ns = ns,
+          shiny::selectInput(ns("source"), "Sap flow", choices = character(0))
+        )
+      ),
       shiny::column(4, shiny::checkboxGroupInput(ns("methods"), "Methods",
                                                  choices = character(0), inline = TRUE)),
       shiny::column(
         2,
         shiny::conditionalPanel(
-          "input.source != 'tree'", ns = ns,
+          "input.source != 'tree' && input.figure != 'radial_profile'", ns = ns,
           shiny::checkboxGroupInput(ns("sensors"), "Sensors", choices = character(0),
                                     inline = TRUE)
         )
@@ -113,6 +135,10 @@ mod_figures_ui <- function(id) {
           ns("dates"), "Days", choices = NULL, multiple = TRUE,
           options = list(maxItems = 6, placeholder = "The three with the highest mean")
         ))
+      ),
+      shiny::conditionalPanel(
+        "input.figure == 'radial_profile'", ns = ns,
+        shiny::column(4, shiny::dateRangeInput(ns("period"), "Days to average"))
       ),
       shiny::conditionalPanel(
         "input.figure == 'dendro_flux'", ns = ns,
@@ -147,8 +173,19 @@ mod_figures_server <- function(id, project) {
       shiny::updateSelectInput(session, "source", choices = s, selected = selected)
     })
 
+    is_ring_figure <- shiny::reactive(isTRUE(input$figure %in% ring_figures))
+
+    # The ring figures always use whole-tree sap flow.
     table <- shiny::reactive({
       x <- project()
+      if (is_ring_figure()) {
+        shiny::req(x)
+        shiny::validate(shiny::need(
+          is.data.frame(x$flux$tree) && nrow(x$flux$tree) > 0L,
+          "Run the Water use page to see this figure: it needs whole-tree sap flow."
+        ))
+        return(x$flux$tree)
+      }
       shiny::req(x, input$source %in% sources())
       figure_source_table(x, input$source)
     })
@@ -181,6 +218,18 @@ mod_figures_server <- function(id, project) {
       shiny::updateSelectizeInput(session, "dates", choices = days,
                                   selected = intersect(shiny::isolate(input$dates), days))
     })
+    # Days to average for the radial profile: the whole record to start with.
+    record_days <- shiny::reactiveVal(NULL)
+    shiny::observe({
+      shiny::req(is_ring_figure())
+      x <- project()
+      t <- table()
+      days <- range(as.Date(t$datetime, tz = x$tree$site$tz %||% "UTC"))
+      if (identical(days, shiny::isolate(record_days()))) return()
+      record_days(days)
+      shiny::updateDateRangeInput(session, "period", start = days[1], end = days[2],
+                                  min = days[1], max = days[2])
+    })
     shiny::observe({
       x <- project()
       s <- x$series
@@ -193,9 +242,22 @@ mod_figures_server <- function(id, project) {
       x <- project()
       shiny::validate(shiny::need(length(sources()) > 0L,
                                   "Calculate heat velocity first to see the figures."))
-      shiny::req(x, input$figure, input$source %in% sources())
+      shiny::req(x, input$figure)
+      if (!is_ring_figure()) shiny::req(input$source %in% sources())
       shiny::validate(shiny::need(length(input$methods) > 0L,
                                   "Select at least one method to show."))
+      if (is_ring_figure()) {
+        args <- list(x = x, figure = input$figure, methods = input$methods)
+        period <- input$period
+        if (input$figure == "radial_profile" && length(period) == 2L &&
+            !anyNA(period) && !identical(as.Date(period), record_days())) {
+          args$dates <- as.Date(period)
+        }
+        return(tryCatch(
+          do.call(sapfluxr::plot_figure, args),
+          error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
+        ))
+      }
       args <- list(x = x, figure = input$figure, source = input$source,
                    methods = input$methods)
       if (input$source != "tree" && length(input$sensors) > 0L) args$sensors <- input$sensors
