@@ -1,7 +1,7 @@
 Package: shinysapfluxr
 Type: Package
 Title: Interactive Interface for Sap Flow Analysis with 'sapfluxr'
-Version: 0.9.0.9000
+Version: 1.0.0
 Authors@R: c(
     person("Grant", "Joyce", email = "neez1977@gmail.com",
            role = c("aut", "cre"))
@@ -21,7 +21,7 @@ RoxygenNote: 7.3.3
 Depends:
     R (>= 4.4.0)
 Imports:
-    sapfluxr (>= 0.9.3.9000),
+    sapfluxr (>= 1.0.0),
     shiny (>= 1.7.0),
     shinydashboard (>= 0.7.2),
     fresh,

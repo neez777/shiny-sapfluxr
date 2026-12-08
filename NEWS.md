@@ -1,6 +1,6 @@
-# shinysapfluxr (development version)
+# shinysapfluxr 1.0.0
 
-A ground-up rebuild on the rebuilt sapfluxr (0.9.3.9000). The legacy app is
+A ground-up rebuild on the rebuilt sapfluxr (1.0.0). The legacy app is
 tagged `legacy-app-0.6.0`.
 
 * The app is now an R package (`shinysapfluxr::run_app()`); `app.R` still runs
@@ -15,12 +15,15 @@ tagged `legacy-app-0.6.0`.
 * Running a step again removes the results of later steps, and each page says
   whether its step has run, is ready, or can't run and why
   (`sapfluxr::pipeline_status()`).
-* Data input: one import page for heat pulse data (raw traces or logger
-  velocities), weather, dendrometer and soil moisture, with presets, a column
-  mapper, a unit picker for files holding several loggers or probes, clock
-  drift, and a clock check against solar noon.
-  Dendrometer and soil moisture each have their own page under Data input.
-  The dendrometer's Sensor checks box checks the record once a series is
+* Data input: a page each for heat pulse data (raw traces, including ICT
+  SFM `.bin` files, or logger velocities), weather, dendrometer and soil
+  moisture, all sharing presets, a column mapper, a unit picker for files
+  holding several loggers or probes, clock drift, and a clock check against
+  solar noon.
+* Heat pulse files are split into deployments at gaps longer than a week or
+  a change of logger serial, and a table lets you choose one
+  (`sapfluxr::find_deployments()`, `sapfluxr::select_deployment()`).
+* The dendrometer's Sensor checks box checks the record once a series is
   chosen for days when the sensor was not following the stem (which the
   steady-stem zero-flow test would otherwise take for a steady stem) and for
   jumps, recommends applying the checks when it finds any, and applies them
@@ -29,6 +32,8 @@ tagged `legacy-app-0.6.0`.
   soil moisture, wind and dendrometer; changepoints; chosen dates; cut stem),
   the sensor position check, gap filling with a preview, and an interactive
   velocity explorer with pulse traces.
+* The Explore page has a Figures box that draws the publication figures from
+  the analysis (`sapfluxr::plot_figure()`).
 * Removed: the Settings page (plot colours come from sapfluxr), the separate
   probe and wood tool pages (now part of Setup), the separate validation
   pages (their plots are on the step pages), and the hand-written code

@@ -1,67 +1,57 @@
-%% Simplified Shiny-sapfluxr Workflow
-%% Main path: Upload -> Configure -> Calculate -> Correct -> Calibrate -> Flux -> Aggregate
+%% shinysapfluxr 1.0.0 workflow: the sidebar pages in order, with the
+%% sapfluxr function each page runs. Every page changes one sapflow object,
+%% and the script comes from its recorded history.
 
 graph LR
-    subgraph "Tab 1: Upload"
-        A[Upload Heat Pulse Data] --> C[Upload Weather optional]
+    subgraph "Data input"
+        A[Site<br/>site standard time] --> B[Heat pulse data<br/>raw traces, .bin or logger velocities<br/>deployments, clock offset and drift]
+        B --> C[Weather<br/>optional]
+        C --> D[Dendrometer<br/>optional; Sensor checks<br/>clean_dendro]
+        D --> E[Soil moisture<br/>optional]
+        E --> F[Trim days<br/>common days across sources]
     end
 
-    subgraph "Tab 2: Configure"
-        C --> D[Configure Probe<br/>& Wood Properties]
+    subgraph "Setup"
+        F --> G[Probe<br/>preset or YAML]
+        G --> H[Wood and tree<br/>sapflow object created]
     end
 
-    subgraph "Tab 3: Calculate"
-        D --> E[Select HPV Methods<br/>HRM, MHR, Tmax_Coh, Tmax_Klu]
-        E --> F[Calculate Velocities<br/>+ Quality Flags<br/>Vh_cm_hr]
+    subgraph "Processing"
+        H --> I[Velocity<br/>HRM, MHR, Tmax_Coh, Tmax_Klu<br/>baseline: 30 s, 3 s, slope-intercept<br/>optional Savitzky-Golay]
+        I --> J[Quality<br/>flags OK / WARNING / SUSPECT / ERROR<br/>sensor position check, gap filling]
+        J --> K[Zero flow<br/>stable nights: sap flow, VPD, dendrometer,<br/>soil, wind, air temperature<br/>changepoints / chosen dates / cut stem]
+        K --> L[Spacing correction<br/>segments or gradient<br/>Burgess, linear or Tmax geometry]
+        L --> P[Peclet number<br/>from spacing-corrected HRM]
+        P --> M[Wound correction<br/>5, 6, 7, 7.5, 8 mm tables<br/>reinstallation dates]
+        M --> N[Calibration<br/>secondary methods to HRM<br/>window in Peclet numbers]
+        N --> O[sDMA<br/>switch on Peclet]
+        O --> Q[Water use<br/>flux density: Becker and Edwards<br/>radial integration, hourly and daily totals]
     end
 
-    subgraph "Tab 4: Visualise Raw"
-        F --> G[Interactive Plots<br/>Identify Issues]
+    subgraph "Explore"
+        Q -.-> R[Velocity explorer<br/>pulse traces]
+        Q -.-> S[Figures<br/>plot_figure]
     end
 
-    subgraph "Tab 5: Spacing Correction"
-        G --> H[Step 1: Identify Zeros<br/>PELT / Manual / Dual-Stable]
-        H --> I[Step 2: Apply Correction<br/>Model: Segment / Gradient<br/>Math: Burgess / Linear]
+    subgraph "Script and export"
+        Q -.-> T[write_script from the history<br/>zip with settings files, CSV, rds]
     end
 
-    subgraph "Tab 5b: Wound Correction"
-        I --> J[Add Reinstallation Dates]
-        J --> K[Apply Wound Correction<br/>Vs_cm_hr updated]
-    end
+    %% Steps that do not apply to the data are skipped: one method skips
+    %% Calibration and sDMA; logger velocities skip the raw-trace options.
+    M -. HRM only .-> Q
 
-    subgraph "Tabs 6a-7a: Calibration & sDMA"
-        K --> L[Calibrate Secondary<br/>Methods to HRM]
-        L --> M[Transform Methods<br/>Vh_cm_hr_*_cal]
-        M --> N[sDMA switching<br/>based on Peclet]
-    end
-
-    subgraph "Tab 8: Flux Density"
-        N --> Q[Calculate Flux Density<br/>Becker & Edwards temp: static / dynamic<br/>Jv cm3/cm2/hr]
-        Q --> R[Radial Integration<br/>Linear Decay / Constant Velocity<br/>Q L/day]
-    end
-
-    subgraph "Tab 9: Aggregation"
-        R --> AG[Daily / Hourly Totals<br/>+ Plots]
-    end
-
-    subgraph "Code Export"
-        N -.-> S[Generate R Script]
-        AG -.-> S
-        S -.-> T[Download /<br/>Copy Code]
-    end
-
-    %% Styling
-    classDef phaseUpload fill:#e3f2fd,stroke:#1976d2,stroke-width:2px
-    classDef phaseCalc fill:#fff3e0,stroke:#f57c00,stroke-width:2px
+    classDef phaseInput fill:#e3f2fd,stroke:#1976d2,stroke-width:2px
+    classDef phaseSetup fill:#fff3e0,stroke:#f57c00,stroke-width:2px
     classDef phaseCorrect fill:#e8f5e9,stroke:#388e3c,stroke-width:2px
     classDef phaseCalib fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px
-    classDef phaseVis fill:#fce4ec,stroke:#c2185b,stroke-width:2px
+    classDef phaseView fill:#fce4ec,stroke:#c2185b,stroke-width:2px
     classDef phaseCode fill:#e0f2f1,stroke:#00897b,stroke-width:2px
 
-    class A,C,D phaseUpload
-    class E,F phaseCalc
-    class H,I,J,K phaseCorrect
-    class L,M,N phaseCalib
-    class G phaseVis
-    class Q,R,AG phaseCalc
-    class S,T phaseCode
+    class A,B,C,D,E,F phaseInput
+    class G,H,I,J phaseSetup
+    class K,L,P,M phaseCorrect
+    class N,O phaseCalib
+    class Q phaseSetup
+    class R,S phaseView
+    class T phaseCode

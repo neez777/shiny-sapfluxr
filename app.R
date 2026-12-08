@@ -2,13 +2,13 @@
 # Run App button, or shiny::runApp()). The app is an R package: this loads it
 # from source, so nothing needs installing apart from its dependencies.
 #
-# The rebuilt app needs the rebuilt sapfluxr (0.9.3.9000 or later). If the
+# The rebuilt app needs the rebuilt sapfluxr (1.0.0 or later). If the
 # installed sapfluxr is older and the sapfluxr source sits next to this
 # folder, that source is loaded instead, leaving the installed copy alone.
 options(shiny.autoload.r = FALSE)
 
 local({
-  needed <- "0.9.3.9000"
+  needed <- "1.0.0"
   have <- if (isNamespaceLoaded("sapfluxr")) {
     getNamespaceVersion("sapfluxr")
   } else {
