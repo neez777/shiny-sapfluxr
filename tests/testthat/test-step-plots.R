@@ -114,6 +114,20 @@ test_that("the corrections plot shows each stage once, with the page's step in f
     session$setInputs(water_methods = c("sDMA", "HRM"), water_elements = c("title", "legend"))
     expect_match(output$water_plot, "Cumulative sap flow")
     expect_match(output$water_plot, "Days with no total", fixed = TRUE)
+
+    # The velocity CSV holds the points drawn: the chosen column, methods and
+    # sensors, with the value column named after the velocity column.
+    session$setInputs(column = "vh_raw_cm_hr", methods = "HRM", sensors = "outer",
+                      elements = "title")
+    expect_match(output$plot, "Velocity explorer")
+    csv <- utils::read.csv(output$download_velocity)
+    expect_true("vh_raw_cm_hr" %in% names(csv))
+    expect_false("value" %in% names(csv))
+    expect_identical(unique(csv$method), "HRM")
+    expect_identical(unique(csv$sensor_position), "outer")
+    expect_identical(nrow(csv), nrow(plotted()))
+    expect_equal(csv$vh_raw_cm_hr, plotted()$value)
+    expect_identical(csv$datetime[1], format(plotted()$datetime[1], "%Y-%m-%d %H:%M:%S"))
   })
   shiny::testServer(mod_flux_server, args = list(project = project, status = status), {
     session$setInputs(plot_level = "cumulative", plot_methods = "sDMA",

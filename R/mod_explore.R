@@ -114,7 +114,8 @@ mod_explore_ui <- function(id) {
         status = "info",
         solidHeader = TRUE,
         plot_controls(elements = plot_elements_input(ns("elements"))),
-        plotly::plotlyOutput(ns("plot"), height = "520px")
+        plotly::plotlyOutput(ns("plot"), height = "520px"),
+        plot_download(ns("download_velocity"))
       )
     ),
     shiny::fluidRow(
@@ -269,8 +270,9 @@ mod_explore_server <- function(id, project) {
       }
     })
 
-    time_zoom <- follow_time_zoom(session, ns("velocity_plot"))
-    output$plot <- plotly::renderPlotly({
+    # The velocity points drawn on the plot: the chosen column for the ticked
+    # methods and sensors, in time order. The CSV download writes the same rows.
+    plotted <- shiny::reactive({
       x <- project()
       shiny::validate(
         shiny::need(!is.null(x), "Load the heat pulse data and choose the probe first.")
@@ -315,7 +317,26 @@ mod_explore_server <- function(id, project) {
         )
       )
 
-      d <- d[order(d$datetime), , drop = FALSE]
+      d[order(d$datetime), , drop = FALSE]
+    })
+
+    output$download_velocity <- shiny::downloadHandler(
+      filename = function() {
+        paste0(project()$tree$tree_id %||% "tree", "_", input$column %||% "vh_cm_hr", ".csv")
+      },
+      content = function(file) {
+        d <- as.data.frame(plotted())
+        d$datetime <- format(d$datetime, "%Y-%m-%d %H:%M:%S")
+        names(d)[names(d) == "value"] <- input$column
+        utils::write.csv(d, file, row.names = FALSE)
+      }
+    )
+
+    time_zoom <- follow_time_zoom(session, ns("velocity_plot"))
+    output$plot <- plotly::renderPlotly({
+      x <- project()
+      col_name <- input$column
+      d <- plotted()
       d$x_time <- format(d$datetime, "%Y-%m-%d %H:%M:%S")
 
       p <- plotly::plot_ly(source = ns("velocity_plot"))
