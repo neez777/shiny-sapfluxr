@@ -120,11 +120,33 @@ mod_explore_ui <- function(id) {
     shiny::fluidRow(
       shinydashboard::box(
         width = 12,
+        title = "Cumulative water use",
+        status = "info",
+        solidHeader = TRUE,
+        plot_controls(
+          left = shiny::checkboxGroupInput(
+            ns("water_methods"), "Methods to show", choices = character(0), inline = TRUE
+          ),
+          elements = plot_elements_input(ns("water_elements"))
+        ),
+        plotly::plotlyOutput(ns("water_plot"), height = "420px"),
+        help_text(
+          "Running total of the daily totals from the Water use page. A day with no",
+          "total (for example one below the minimum completeness) adds nothing, so",
+          "the line runs flat across it; hover to see how many days are missing."
+        )
+      )
+    ),
+    shiny::fluidRow(mod_figures_ui(ns("figures"))),
+    shiny::fluidRow(
+      shinydashboard::box(
+        width = 12,
         title = "Pulse trace",
         status = "info",
         solidHeader = TRUE,
         shiny::uiOutput(ns("pulse_info")),
-        shiny::uiOutput(ns("pulse_plot_ui"))
+        shiny::uiOutput(ns("pulse_plot_ui")),
+        shiny::uiOutput(ns("pulse_window_ui"))
       )
     )
   )
@@ -452,6 +474,47 @@ mod_explore_server <- function(id, project) {
       plotly::plotlyOutput(ns("pulse_plot"), height = "460px")
     })
 
+    # Cumulative water use: the running total of the Water use page's daily
+    # totals. sDMA, when present, is the only method ticked to start with.
+    water_offered <- shiny::reactiveVal(NULL)
+    water_daily <- shiny::reactive({
+      x <- project()
+      if (is.null(x) || is.null(x$flux) || is.null(x$flux$daily)) NULL else x$flux$daily
+    })
+    shiny::observe({
+      daily <- water_daily()
+      avail <- if (is.null(daily)) character(0) else {
+        m <- sort(unique(stats::na.omit(as.character(daily$method))))
+        c(intersect("sDMA", m), setdiff(m, "sDMA"))
+      }
+      if (identical(avail, shiny::isolate(water_offered()))) return()
+      water_offered(avail)
+      selected <- intersect(shiny::isolate(input$water_methods), avail)
+      if (length(selected) == 0L) {
+        selected <- if ("sDMA" %in% avail) "sDMA" else avail
+      }
+      shiny::updateCheckboxGroupInput(session, "water_methods", choices = avail,
+                                      selected = selected, inline = TRUE)
+    })
+
+    output$water_plot <- plotly::renderPlotly({
+      x <- project()
+      shiny::validate(shiny::need(
+        !is.null(water_daily()),
+        "Total the water use (Water use page, step 3) to see cumulative water use."
+      ))
+      shiny::validate(shiny::need(length(input$water_methods) > 0L,
+                                  "Select at least one method to show."))
+      d <- tryCatch(
+        sapfluxr::plot_data(x, "flux", level = "cumulative"),
+        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
+      )
+      d <- d[as.character(d$method) %in% input$water_methods, , drop = FALSE]
+      p <- flux_plotly(d, level = "cumulative", source = ns("water_plot"),
+                       filename = paste0(x$tree$tree_id %||% "tree", "_cumulative_water_use"))
+      apply_plot_elements(p, input$water_elements)
+    })
+
     output$pulse_plot <- plotly::renderPlotly({
       x <- project()
       pid <- clicked_pulse()
@@ -462,5 +525,32 @@ mod_explore_server <- function(id, project) {
       )
       pulse_plotly(df, filename = paste0(x$tree$tree_id %||% "tree", "_pulse_", pid))
     })
+
+    # The HRM window check of the clicked pulse: the downstream / upstream
+    # rise ratio should be steady through the window.
+    output$pulse_window_ui <- shiny::renderUI({
+      x <- project()
+      shiny::req(x, !is.null(x$pulses), !is.null(clicked_pulse()))
+      shiny::tagList(
+        shiny::plotOutput(ns("pulse_window_plot"), height = "320px"),
+        help_text(
+          "The HRM takes the ratio of the downstream to the upstream temperature",
+          "rise over its window (shaded). The ratio should be steady there: a",
+          "relative standard deviation above 5% or a slope above 0.003 per second",
+          "is marked WARNING (Burgess et al. 2001)."
+        )
+      )
+    })
+    output$pulse_window_plot <- shiny::renderPlot({
+      x <- project()
+      pid <- clicked_pulse()
+      shiny::req(x, !is.null(x$pulses), !is.null(pid))
+      tryCatch(
+        sapfluxr::plot_figure(x, "pulse_window", pulse_id = pid),
+        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
+      )
+    }, res = 96)
+
+    mod_figures_server("figures", project)
   })
 }

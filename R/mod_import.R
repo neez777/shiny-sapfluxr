@@ -304,6 +304,119 @@ summarise_series_table <- function(data) {
   do.call(rbind, rows)
 }
 
+#' Whether a reader returned several units (a named list of tables)
+#'
+#' @param x What `sapfluxr::read_velocity()` (or another reader) returned.
+#' @return Logical scalar.
+#' @keywords internal
+#' @noRd
+is_unit_list <- function(x) {
+  is.list(x) && !is.data.frame(x) && !inherits(x, "heat_pulse_data")
+}
+
+#' Capitalise the first letter
+#'
+#' @param x Character scalar.
+#' @return Character scalar.
+#' @keywords internal
+#' @noRd
+capitalise_first <- function(x) {
+  paste0(toupper(substr(x, 1, 1)), substring(x, 2))
+}
+
+#' What one unit of a logger velocity file is
+#'
+#' @param units Named list of tibbles from `sapfluxr::read_velocity()`.
+#' @return `"probe"` (Implexx) or `"tree"` (a generic file split by its tree
+#'   column).
+#' @keywords internal
+#' @noRd
+velocity_unit_noun <- function(units) {
+  src <- if (length(units) > 0) attr(units[[1]], "sapfluxr_device")$source else NULL
+  src <- as.character(src %||% "")
+  if (startsWith(src, "implexx")) return("probe")
+  "tree"
+}
+
+#' Summarise the units (probes or trees) in a logger velocity file
+#'
+#' One row per unit, in file order, with its first and last pulse on the
+#' logger clock, pulses, interval and the logger details the file records.
+#'
+#' @param units Named list of tibbles from `sapfluxr::read_velocity()`.
+#' @return Data frame whose first column holds the unit names, headed by
+#'   `velocity_unit_noun()`.
+#' @keywords internal
+#' @noRd
+summarise_velocity_units <- function(units) {
+  noun <- velocity_unit_noun(units)
+  heading <- capitalise_first(noun)
+  fields <- c(`Serial number` = "serial_number", Instrument = "instrument_name",
+              Comment = "comment", Station = "station_name")
+  rows <- lapply(names(units), function(u) {
+    d <- units[[u]]
+    times <- sort(unique(d$datetime[!is.na(d$datetime)]))
+    dt <- as.numeric(diff(times), units = "mins")
+    dt <- dt[dt > 0]
+    dev <- attr(d, "sapfluxr_device") %||% list()
+    info <- lapply(fields, function(f) {
+      v <- dev[[f]]
+      if (length(v) == 0 || is.na(v[1])) NA_character_ else as.character(v[1])
+    })
+    data.frame(
+      Unit = u,
+      Start = if (length(times)) format(times[1], "%Y-%m-%d %H:%M") else "",
+      End = if (length(times)) format(times[length(times)], "%Y-%m-%d %H:%M") else "",
+      Days = if (length(times)) {
+        round(as.numeric(difftime(times[length(times)], times[1], units = "days")), 1)
+      } else NA_real_,
+      Pulses = length(times),
+      `Interval (min)` = if (length(dt)) round(stats::median(dt), 1) else NA_real_,
+      info,
+      check.names = FALSE,
+      stringsAsFactors = FALSE
+    )
+  })
+  out <- do.call(rbind, rows)
+  if (is.null(out)) {
+    out <- data.frame(Unit = character(), Start = character(), End = character(),
+                      Days = numeric(), Pulses = integer(), `Interval (min)` = numeric(),
+                      check.names = FALSE, stringsAsFactors = FALSE)
+  }
+  # Logger details only where the file has them.
+  empty <- names(fields)[vapply(names(fields), function(f) {
+    is.null(out[[f]]) || all(is.na(out[[f]]))
+  }, logical(1))]
+  out <- out[, setdiff(names(out), empty), drop = FALSE]
+  names(out)[1] <- heading
+  out
+}
+
+#' The deployments table shown on the heat pulse page
+#'
+#' @param d Result of `sapfluxr::find_deployments()`.
+#' @return Data frame with readable headings; the serial column only when the
+#'   file records one.
+#' @keywords internal
+#' @noRd
+deployment_table <- function(d) {
+  out <- data.frame(
+    Deployment = d$deployment_id,
+    Serial = d$logger_serial,
+    Start = format(d$start, "%Y-%m-%d %H:%M"),
+    End = format(d$end, "%Y-%m-%d %H:%M"),
+    Days = d$n_days,
+    Pulses = d$n_pulses,
+    `Interval (min)` = d$interval_min,
+    `Complete (%)` = d$completeness_pct,
+    `Gap before (h)` = d$gap_before_hours,
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+  if (all(is.na(out$Serial))) out$Serial <- NULL
+  out
+}
+
 #' Help text for the clock alignment box, tailored to each data kind
 #'
 #' @param kind Data kind, see `import_kind()`.
@@ -423,7 +536,6 @@ mod_import_ui <- function(id, kind) {
                             icon = shiny::icon("flask"), class = "btn-info btn-sm")
       }
     ),
-    if (is_hp) shiny::uiOutput(ns("unit_picker")),
     shiny::uiOutput(ns("mapping_report"))
   )
 
@@ -440,19 +552,59 @@ mod_import_ui <- function(id, kind) {
     )
   }
 
-  series_box <- if (is_series) {
+  # Several series (dendrometer, soil moisture), or several probes or trees
+  # (logger velocities) in one file: chosen from the same table.
+  series_box <- if (is_series || is_hp) {
     shiny::conditionalPanel(
       condition = "output.has_series", ns = ns,
       shinydashboard::box(
-        width = NULL, title = "Series in the file", status = "primary", solidHeader = TRUE,
-        help_text("Choose the series that belongs to the tree you are analysing."),
+        width = NULL, status = "primary", solidHeader = TRUE,
+        title = if (is_hp) shiny::textOutput(ns("series_title"), inline = TRUE) else "Series in the file",
+        if (is_hp) {
+          shiny::uiOutput(ns("series_help"))
+        } else {
+          help_text("Choose the series that belongs to the tree you are analysing.")
+        },
         DT::DTOutput(ns("series_table")),
         shiny::div(
           style = "margin-top: 10px;",
-          shiny::actionButton(ns("use_series"), "Use selected series",
+          shiny::actionButton(ns("use_series"),
+                              if (is_hp) "Use selected probe" else "Use selected series",
                               icon = shiny::icon("check"), class = "btn-success")
         ),
         shiny::uiOutput(ns("series_status"))
+      )
+    )
+  }
+
+  # Raw traces or logger velocities holding more than one deployment: the
+  # same table for both, from sapfluxr::find_deployments().
+  deployment_box <- if (is_hp) {
+    shiny::conditionalPanel(
+      condition = "output.has_deployments", ns = ns,
+      shinydashboard::box(
+        width = NULL, status = "primary", solidHeader = TRUE,
+        title = "Deployments in the file",
+        help_text(
+          "The record has a gap longer than the limit below, or a change of logger,",
+          "so it holds more than one deployment. Choose the one for the tree you are",
+          "analysing. Times are on the logger clock, before alignment."
+        ),
+        shiny::numericInput(
+          ns("gap_hours"),
+          label_help("Split at gaps longer than (h)", setting_help(
+            "A gap in the record longer than this starts a new deployment. A change of logger serial always does. Only a changed value is written into the script."
+          )),
+          value = analysis_setting(NULL, "deployments.gap_hours"), min = 1, step = 1,
+          width = "220px"
+        ),
+        DT::DTOutput(ns("deployment_table")),
+        shiny::div(
+          style = "margin-top: 10px;",
+          shiny::actionButton(ns("use_deployment"), "Use selected deployment",
+                              icon = shiny::icon("check"), class = "btn-success")
+        ),
+        shiny::uiOutput(ns("deployment_status"))
       )
     )
   }
@@ -464,34 +616,22 @@ mod_import_ui <- function(id, kind) {
 
   cleaning_box <- if (kind == "dendrometer") {
     shinydashboard::box(
-      width = NULL, title = "Cleaning", status = "primary", solidHeader = TRUE,
+      width = NULL, title = "Sensor checks", status = "primary", solidHeader = TRUE,
       collapsible = TRUE,
-      shiny::checkboxInput(
-        ns("clean"),
-        label_help(
-          "Clean the record",
-          "Removes sensor jumps, flags days when the sensor was not following the stem (not responding, settling in) and works out tree water deficit. The raw readings are kept. The zero-flow page uses the cleaned record."
-        ),
-        value = TRUE
-      ),
-      shiny::conditionalPanel(
-        "input.clean", ns = ns,
-        shiny::fluidRow(
-          shiny::column(6, shiny::numericInput(
-            ns("jump_k"),
-            label_help("Jump: times the usual change", setting_help(
-              "A change between two readings counts as a jump when it is this many times the 95th percentile of the changes in the 3 days either side. Larger finds fewer jumps."
-            )),
-            value = analysis_setting(NULL, "dendro.jump_k"), min = 1, step = 0.5
-          )),
-          shiny::column(6, shiny::numericInput(
-            ns("min_jump_steps"),
-            label_help("Jump: at least (sensor steps)", setting_help(
-              "A jump must also be at least this many sensor steps (the smallest change the record shows)."
-            )),
-            value = analysis_setting(NULL, "dendro.min_jump_steps"), min = 1, step = 1
-          ))
-        ),
+      help_text(paste(
+        "A dendrometer that has stopped following the stem reads a flat line, which the",
+        "zero-flow test would take for a steady stem every night. Once a series is",
+        "chosen, the record is checked for days when the sensor was not following the",
+        "stem and for sudden jumps. Applying the checks leaves flagged days to the other",
+        "sources on the zero-flow page, removes the jumps and works out tree water",
+        "deficit. The raw readings are kept."
+      )),
+      shiny::tagList(
+        shiny::uiOutput(ns("cleaning_summary")),
+        shiny::tags$h5(label_help(
+          "Sensor not following the stem",
+          "Not responding: the sensor was stuck or the band loose, so the record stayed flat for a week or more. Settling in: after installation or a gap the band beds in and the record ramps rather than cycling each day."
+        )),
         shiny::fluidRow(
           shiny::column(6, shiny::numericInput(
             ns("flat_steps"),
@@ -508,7 +648,26 @@ mod_import_ui <- function(id, kind) {
             value = analysis_setting(NULL, "dendro.settle_days"), min = 1, step = 1
           ))
         ),
-        shiny::uiOutput(ns("cleaning_summary")),
+        shiny::tags$h5(label_help(
+          "Jumps",
+          "A sudden step that stays, as when the band slips or is re-seated. For the zero-flow test a jump matters only when it falls in the predawn window: removed, that night can still be judged; kept, the night fails. It also shifts the tree water deficit line."
+        )),
+        shiny::fluidRow(
+          shiny::column(6, shiny::numericInput(
+            ns("jump_k"),
+            label_help("Jump: times the usual change", setting_help(
+              "A change between two readings counts as a jump when it is this many times the 95th percentile of the changes in the 3 days either side. Larger finds fewer jumps."
+            )),
+            value = analysis_setting(NULL, "dendro.jump_k"), min = 1, step = 0.5
+          )),
+          shiny::column(6, shiny::numericInput(
+            ns("min_jump_steps"),
+            label_help("Jump: at least (sensor steps)", setting_help(
+              "A jump must also be at least this many sensor steps (the smallest change the record shows)."
+            )),
+            value = analysis_setting(NULL, "dendro.min_jump_steps"), min = 1, step = 1
+          ))
+        ),
         shiny::tags$h5(label_help(
           "Jumps found",
           "Each jump moved the record and stayed moved for a day either side. Highlighted rows are removed from every later reading; click a row to keep that jump instead, for example when the band slipped back to the stem's true size."
@@ -521,7 +680,7 @@ mod_import_ui <- function(id, kind) {
   shiny::tagList(
     shiny::fluidRow(
       shiny::column(5, file_box, drift_box),
-      shiny::column(7, series_box, summary_box, cleaning_box)
+      shiny::column(7, series_box, deployment_box, summary_box, cleaning_box)
     ),
     shiny::fluidRow(
       shinydashboard::box(
@@ -680,12 +839,15 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
         scale_default(chosen)
         shiny::updateNumericInput(session, "scale", value = round(chosen, 6))
       }
-      if (identical(type, "series")) {
-        s_ids <- sort(unique(as.character(result$value$series)))
-        unit(if (length(s_ids) == 1L) s_ids[1] else NULL)
+      # One series or unit is used at once; several wait to be chosen.
+      ids <- if (identical(type, "series")) {
+        sort(unique(as.character(result$value$series)))
+      } else if (is_unit_list(result$value)) {
+        names(result$value)
       } else {
-        unit(NULL)
+        character()
       }
+      unit(if (length(ids) == 1L) ids[1] else NULL)
       drift(NULL)
       notify(paste(info$title, "read."), "message", duration = 4)
       invisible(TRUE)
@@ -756,41 +918,66 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       r <- raw()
       if (is.null(r)) return(character())
       if (identical(source_kind(), "series")) return(sort(unique(as.character(r$series))))
-      if (is.list(r) && !is.data.frame(r) && !inherits(r, "heat_pulse_data")) names(r) else character()
+      if (is_unit_list(r)) names(r) else character()
     })
 
-    output$unit_picker <- shiny::renderUI({
-      if (!identical(source_kind(), "velocity")) return(NULL)
-      u <- units()
-      if (length(u) < 2) return(NULL)
-      shiny::div(
-        style = "margin-top: 10px;",
-        shiny::selectInput(
-          ns("unit"), "This file holds several loggers or probes. Use",
-          choices = u, selected = unit() %||% u[1]
-        )
-      )
-    })
-    shiny::observeEvent(input$unit, {
-      if (identical(source_kind(), "velocity")) unit(input$unit)
+    # Velocity files: what one unit is, for labels.
+    unit_noun <- shiny::reactive({
+      r <- raw()
+      if (identical(source_kind(), "velocity") && is_unit_list(r)) {
+        velocity_unit_noun(r)
+      } else {
+        "series"
+      }
     })
 
-    output$has_series <- shiny::reactive(is_series && !is.null(raw()))
+    output$has_series <- shiny::reactive({
+      if (is.null(raw())) return(FALSE)
+      is_series || (identical(source_kind(), "velocity") && length(units()) >= 2L)
+    })
     shiny::outputOptions(output, "has_series", suspendWhenHidden = FALSE)
 
+    output$series_title <- shiny::renderText({
+      paste0(capitalise_first(unit_noun()), "s in the file")
+    })
+    output$series_help <- shiny::renderUI({
+      noun <- unit_noun()
+      help_text(switch(
+        noun,
+        probe = paste(
+          "The file holds several probes. Choose the one for the tree you are",
+          "analysing. Times are on the logger clock, before alignment."
+        ),
+        paste(
+          "The file holds several trees. Choose the one you are analysing.",
+          "Times are on the logger clock, before alignment."
+        )
+      ))
+    })
+    shiny::observeEvent(unit_noun(), {
+      if (is_hp) {
+        shiny::updateActionButton(session, "use_series",
+                                  label = paste("Use selected", unit_noun()))
+      }
+    })
+
     series_table_data <- shiny::reactive({
-      shiny::req(is_series, raw())
-      summarise_series_table(raw())
+      r <- raw()
+      shiny::req(r)
+      if (is_series) return(summarise_series_table(r))
+      shiny::req(identical(source_kind(), "velocity"), is_unit_list(r))
+      summarise_velocity_units(r)
     })
 
     output$series_table <- DT::renderDT({
       tbl <- series_table_data()
       cur <- unit()
-      sel_idx <- if (!is.null(cur)) match(cur, tbl$Series) else 1L
+      sel_idx <- if (!is.null(cur)) match(cur, tbl[[1]]) else 1L
       if (is.na(sel_idx) || nrow(tbl) == 0) sel_idx <- if (nrow(tbl) > 0) 1L else NULL
       DT::datatable(
         tbl,
         rownames = FALSE,
+        class = "display nowrap",
         selection = list(mode = "single", selected = sel_idx),
         options = list(dom = "t", pageLength = 50, scrollX = TRUE)
       )
@@ -800,22 +987,24 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       tbl <- series_table_data()
       row <- input$series_table_rows_selected
       if (length(row) != 1L || row < 1L || row > nrow(tbl)) {
-        notify("Select one series first.", "warning")
+        notify(paste0("Select one ", unit_noun(), " first."), "warning")
         return()
       }
-      unit(tbl$Series[row])
+      unit(tbl[[1]][row])
     })
 
     output$series_status <- shiny::renderUI({
-      shiny::req(is_series, raw())
+      shiny::req(raw())
+      noun <- unit_noun()
       cur <- unit()
       if (is.null(cur)) {
         return(status_note(
           "warning", "info-circle",
-          " Select a series in the table and click Use selected series."
+          sprintf(" Select a %s in the table and click Use selected %s.", noun, noun)
         ))
       }
-      status_note("success", "check-circle", " Using series ", shiny::strong(cur), ".")
+      status_note("success", "check-circle", paste0(" Using ", noun, " "),
+                  shiny::strong(cur, .noWS = "after"), ".")
     })
 
     selected <- shiny::reactive({
@@ -837,11 +1026,86 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
         return(keep)
       }
       if (length(u) < 2) {
-        if (is.list(r) && !is.data.frame(r) && !inherits(r, "heat_pulse_data")) return(r[[1]])
+        if (is_unit_list(r)) return(r[[1]])
         return(r)
       }
-      choice <- unit() %||% u[1]
+      choice <- unit()
+      if (is.null(choice) || !choice %in% u) return(NULL)
       r[[choice]]
+    })
+
+    # Deployments ---------------------------------------------------------------
+    # One record can hold several deployments (a long gap, a change of logger).
+    # They are found after reading, the same way for raw traces and velocities.
+    gap_arg <- shiny::reactive({
+      setting_arg(input$gap_hours, analysis_setting(NULL, "deployments.gap_hours"))
+    })
+    deployments <- shiny::reactive({
+      d <- selected()
+      if (!is_hp || is.null(d) || !source_kind() %in% c("pulses", "velocity")) return(NULL)
+      tryCatch(sapfluxr::find_deployments(d, gap_hours = gap_arg()),
+               error = function(e) NULL)
+    })
+    several_deployments <- shiny::reactive({
+      tab <- deployments()
+      !is.null(tab) && nrow(tab) >= 2L
+    })
+    output$has_deployments <- shiny::reactive(several_deployments())
+    shiny::outputOptions(output, "has_deployments", suspendWhenHidden = FALSE)
+
+    deployment <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(selected(), deployment(NULL), ignoreNULL = FALSE)
+    shiny::observeEvent(deployments(), {
+      tab <- deployments()
+      if (!is.null(deployment()) && (is.null(tab) || !deployment() %in% tab$deployment_id)) {
+        deployment(NULL)
+      }
+    }, ignoreNULL = FALSE)
+
+    output$deployment_table <- DT::renderDT({
+      tab <- deployments()
+      shiny::req(tab)
+      sel <- match(deployment(), tab$deployment_id)
+      DT::datatable(
+        deployment_table(tab),
+        rownames = FALSE,
+        class = "display nowrap",
+        selection = list(mode = "single", selected = if (length(sel) && !is.na(sel)) sel),
+        options = list(dom = "t", pageLength = 50, scrollX = TRUE)
+      )
+    })
+    shiny::observeEvent(input$use_deployment, {
+      tab <- deployments()
+      row <- input$deployment_table_rows_selected
+      if (is.null(tab) || length(row) != 1L || row < 1L || row > nrow(tab)) {
+        notify("Select one deployment first.", "warning")
+        return()
+      }
+      deployment(tab$deployment_id[row])
+    })
+    output$deployment_status <- shiny::renderUI({
+      shiny::req(several_deployments())
+      cur <- deployment()
+      if (is.null(cur)) {
+        return(status_note(
+          "warning", "info-circle",
+          " Select a deployment in the table and click Use selected deployment."
+        ))
+      }
+      status_note("success", "check-circle", " Using deployment ",
+                  shiny::strong(cur, .noWS = "after"), ".")
+    })
+
+    deployed <- shiny::reactive({
+      d <- selected()
+      if (is.null(d) || !several_deployments()) return(d)
+      id <- deployment()
+      if (is.null(id)) return(NULL)
+      result <- capture_conditions(function() {
+        sapfluxr::select_deployment(d, id, gap_hours = gap_arg())
+      })
+      if (!report_conditions(result)) return(NULL)
+      result$value
     })
 
     output$mapping_report <- shiny::renderUI({
@@ -866,7 +1130,7 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
     shiny::observeEvent(input$clear_drift, drift(NULL))
 
     drifted <- shiny::reactive({
-      d <- selected()
+      d <- deployed()
       if (is.null(d)) return(NULL)
       dr <- drift()
       if (is.null(dr)) return(d)
@@ -894,9 +1158,15 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
     # Dendrometer cleaning -----------------------------------------------------
     kept_jumps <- shiny::reactiveVal(NULL)
     shiny::observeEvent(clock$aligned(), kept_jumps(NULL), ignoreInit = TRUE)
-    cleaned <- shiny::reactive({
+    # The checks run as soon as there is a record; they are used only once the
+    # user applies them.
+    checks_applied <- shiny::reactiveVal(FALSE)
+    shiny::observeEvent(list(raw(), unit()), checks_applied(FALSE), ignoreInit = TRUE)
+    shiny::observeEvent(input$apply_checks, checks_applied(TRUE))
+    shiny::observeEvent(input$undo_checks, checks_applied(FALSE))
+    checked <- shiny::reactive({
       d <- clock$aligned()
-      if (kind != "dendrometer" || is.null(d) || !isTRUE(input$clean)) return(d)
+      if (kind != "dendrometer" || is.null(d)) return(NULL)
       # Boxes start at the package settings; only changed values are passed.
       args <- list(
         jump_k = setting_arg(input$jump_k, analysis_setting(NULL, "dendro.jump_k")),
@@ -909,40 +1179,58 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       result <- capture_conditions(function() {
         do.call(sapfluxr::clean_dendro, c(list(d), args), quote = TRUE)
       })
-      if (!report_conditions(result)) return(d)
+      if (!report_conditions(result)) return(NULL)
       result$value
+    })
+    cleaned <- shiny::reactive({
+      d <- clock$aligned()
+      if (kind != "dendrometer" || is.null(d) || !checks_applied()) return(d)
+      checked() %||% d
     })
 
     jumps <- shiny::reactive({
-      d <- cleaned()
+      d <- checked()
       if (is.null(d) || !"jump" %in% names(d)) return(NULL)
       sapfluxr::dendro_jumps(d)
     })
 
     output$cleaning_summary <- shiny::renderUI({
-      d <- cleaned()
+      if (kind != "dendrometer") return(NULL)
+      if (is.null(clock$aligned())) return(help_text("Load data and choose a series to check it."))
+      d <- checked()
       shiny::req(d, "quality_flag" %in% names(d))
-      tz <- attr(d$datetime, "tzone") %||% "UTC"
-      bad <- d[d$quality_flag %in% "SUSPECT", , drop = FALSE]
-      count_days <- function(why) {
-        length(unique(as.Date(bad$datetime[bad$flag_reason %in% why], tz = tz)))
+      found <- sensor_check_findings(d, jumps())
+      button <- function(id, label, primary) {
+        shiny::actionButton(session$ns(id), label, icon = shiny::icon(if (primary) "check" else "undo"),
+                            class = if (primary) "btn-primary" else "btn-default")
       }
-      j <- jumps()
-      n_removed <- if (is.null(j)) 0L else sum(j$removed)
-      unit <- unique(stats::na.omit(d$unit))[1] %||% "units"
-      step <- unique(stats::na.omit(d$resolution))[1]
-      help_text(sprintf(
-        "Sensor step %s %s. %d jump%s found, %d removed. Days flagged: %d not responding, %d settling in (shown paler on the Trim days page).",
-        format(signif(step, 3)), unit, if (is.null(j)) 0L else nrow(j),
-        if (!is.null(j) && nrow(j) == 1L) "" else "s", n_removed,
-        count_days("not responding"), count_days("settling in")
-      ))
+      if (checks_applied()) {
+        return(shiny::tagList(
+          shiny::div(class = "alert alert-success", style = "padding: 8px; margin-bottom: 8px;",
+                     shiny::icon("check-circle"), " Sensor checks applied. ", found$text),
+          button("undo_checks", "Use the raw record", FALSE)
+        ))
+      }
+      shiny::tagList(
+        shiny::div(
+          class = if (found$problems) "alert alert-warning" else "alert alert-info",
+          style = "padding: 8px; margin-bottom: 8px;",
+          shiny::icon(if (found$problems) "exclamation-triangle" else "info-circle"), " ",
+          found$text, " ",
+          if (found$problems) {
+            "Applying the checks is recommended: until then the zero-flow test reads these days as they are."
+          } else {
+            "No problems found. Applying the checks still works out tree water deficit for the zero-flow page and figures."
+          }
+        ),
+        button("apply_checks", "Apply sensor checks", TRUE)
+      )
     })
 
     output$jumps_table <- DT::renderDT({
       j <- jumps()
       shiny::validate(shiny::need(!is.null(j) && nrow(j) > 0L, "No jumps found."))
-      unit <- unique(stats::na.omit(cleaned()$unit))[1] %||% "units"
+      unit <- unique(stats::na.omit(checked()$unit))[1] %||% "units"
       shown <- data.frame(
         When = format(j$datetime, "%Y-%m-%d %H:%M"),
         Size = signif(j$size, 3),
@@ -966,7 +1254,12 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       shiny::req(raw())
       d <- clock$aligned()
       if (is.null(d)) {
-        if (is_series && is.null(unit())) return("Select a series above to see its summary.")
+        if (is.null(unit()) && length(units()) >= 2L) {
+          return(paste0("Select a ", unit_noun(), " above to see its summary."))
+        }
+        if (several_deployments() && is.null(deployment())) {
+          return("Select a deployment above to see its summary.")
+        }
         shiny::req(d)
       }
       paste(source_summary(d, source_kind()), collapse = "\n")
@@ -980,7 +1273,7 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
         kind = source_kind(),
         data = d,
         device_probe = if (identical(source_kind(), "velocity")) {
-          attr(selected(), "sapfluxr_device")$probe
+          attr(deployed(), "sapfluxr_device")$probe
         }
       )
     })
@@ -1120,4 +1413,34 @@ pulse_completeness_lines <- function(d) {
 #' @noRd
 tomst_scale <- function() {
   utils::getFromNamespace("tomst_um_per_count", "sapfluxr")()
+}
+
+#' What the dendrometer sensor checks found
+#'
+#' @param d A record from `sapfluxr::clean_dendro()`.
+#' @param j Its jumps from `sapfluxr::dendro_jumps()`, or `NULL`.
+#' @return List: `text` (one sentence of findings) and `problems` (`TRUE`
+#'   when any day was flagged or any jump is to be removed).
+#' @keywords internal
+#' @noRd
+sensor_check_findings <- function(d, j) {
+  tz <- attr(d$datetime, "tzone") %||% "UTC"
+  bad <- d[d$quality_flag %in% "SUSPECT", , drop = FALSE]
+  count_days <- function(why) {
+    length(unique(as.Date(bad$datetime[bad$flag_reason %in% why], tz = tz)))
+  }
+  n_jumps <- if (is.null(j)) 0L else nrow(j)
+  n_removed <- if (is.null(j)) 0L else sum(j$removed)
+  unit <- unique(stats::na.omit(d$unit))[1] %||% "units"
+  if (identical(unit, "um")) unit <- "\u00b5m"
+  step <- unique(stats::na.omit(d$resolution))[1]
+  days <- c(count_days("not responding"), count_days("settling in"))
+  list(
+    text = sprintf(
+      "Sensor step %s %s. Days flagged: %d not responding, %d settling in. %d jump%s found, %d to remove.",
+      format(signif(step, 3)), unit, days[1], days[2],
+      n_jumps, if (n_jumps == 1L) "" else "s", n_removed
+    ),
+    problems = sum(days) > 0L || n_removed > 0L
+  )
 }

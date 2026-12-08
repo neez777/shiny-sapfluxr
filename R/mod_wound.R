@@ -72,7 +72,7 @@ mod_wound_ui <- function(id) {
           "Equation",
           choices = c(
             "Linear (B Vh)" = "linear",
-            "Polynomial" = "polynomial"
+            "Polynomial (b Vh + c Vh\u00b2 + d Vh\u00b3)" = "polynomial"
           ),
           selected = "linear"
         ),
@@ -80,12 +80,15 @@ mod_wound_ui <- function(id) {
           ns("coefficients"),
           label_help(
             "Coefficient table",
-            "Burgess et al. (2001) wound coefficients for 5 mm or 6 mm probe spacing. From the probe spacing picks the table that matches the probe settings."
+            "Wound coefficients by probe spacing. The 5 mm and 6 mm tables are published by Burgess et al. (2001); the 7, 7.5 and 8 mm tables come from sapfluxr's numerical wound model, which reproduces the published tables. From the probe spacing picks the table that matches the probe settings."
           ),
           choices = c(
             "From the probe spacing" = "",
-            "5 mm spacing" = "5mm",
-            "6 mm spacing" = "6mm"
+            "5 mm spacing (Burgess et al. 2001)" = "5mm",
+            "6 mm spacing (Burgess et al. 2001)" = "6mm",
+            "7 mm spacing (modelled)" = "7mm",
+            "7.5 mm spacing (modelled)" = "7.5mm",
+            "8 mm spacing (modelled, Implexx needles)" = "8mm"
           ),
           selected = ""
         ),

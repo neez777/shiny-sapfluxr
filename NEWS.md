@@ -19,6 +19,12 @@ tagged `legacy-app-0.6.0`.
   velocities), weather, dendrometer and soil moisture, with presets, a column
   mapper, a unit picker for files holding several loggers or probes, clock
   drift, and a clock check against solar noon.
+  Dendrometer and soil moisture each have their own page under Data input.
+  The dendrometer's Sensor checks box checks the record once a series is
+  chosen for days when the sensor was not following the stem (which the
+  steady-stem zero-flow test would otherwise take for a steady stem) and for
+  jumps, recommends applying the checks when it finds any, and applies them
+  with a button.
 * New pages for zero-flow detection (stable nights from any of sap flow, VPD,
   soil moisture, wind and dendrometer; changepoints; chosen dates; cut stem),
   the sensor position check, gap filling with a preview, and an interactive

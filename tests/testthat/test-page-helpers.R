@@ -31,6 +31,31 @@ test_that("each zero-flow source's passes are counted on its own", {
   expect_identical(zero_flow_source_counts(NULL), "")
 })
 
+test_that("nights with too few readings are shown and explained", {
+  times <- as.POSIXct("2024-07-15 00:00", tz = "UTC") + (0:119) * 3600
+  hour <- as.numeric(format(times, "%H", tz = "UTC"))
+  vh <- data.frame(datetime = times, pulse_id = seq_along(times), method = "HRM",
+                   sensor_position = "outer",
+                   vh_raw_cm_hr = 0.5 + 8 * pmax(0, sin(pi * (hour - 7) / 11)))
+  x <- sapfluxr::sapflow(velocity = vh, site = list(tz = "UTC"))
+  args <- list(approach = "stable", sources = "velocity", predawn_mode = "static",
+               predawn_window = c(2, 4))
+  cd <- suppressWarnings(find_zero_flow_candidates(x, args))
+  expect_identical(nrow(cd$table), 0L)
+  expect_true(all(zero_flow_too_few(cd$daily)))
+  note <- as.character(zero_flow_too_few_note(cd$daily, cd$min_n_points))
+  expect_match(note, "5 of 5 night\\(s\\) had fewer than 4 readings")
+  expect_match(note, "at most 2")
+  dt <- zero_flow_nights_datatable(cd$daily, cd$columns)
+  expect_true(all(dt$x$data$Passed == "Too few readings"))
+
+  # With a lower minimum the same nights are judged, and there is no note.
+  cd <- suppressWarnings(find_zero_flow_candidates(x, c(args, min_n_points = 2)))
+  expect_false(any(zero_flow_too_few(cd$daily)))
+  expect_null(zero_flow_too_few_note(cd$daily, cd$min_n_points))
+  expect_gt(nrow(cd$table), 0L)
+})
+
 test_that("the spacing offset preview matches the correction", {
   skip_on_cran()
   x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
@@ -40,7 +65,7 @@ test_that("the spacing offset preview matches the correction", {
   x <- sapfluxr::find_zero_flow(x, approach = "manual", dates = days[c(2, 5)])
 
   pv <- spacing_offset_preview(x, "segment")
-  expect_named(pv, c("data", "minima", "anchors", "breaks"))
+  expect_named(pv, c("data", "minima", "anchors", "breaks", "segments"))
   hrm <- x$velocity[x$velocity$method == "HRM", ]
   ord <- order(pv$data$sensor_position, pv$data$datetime)
   ref <- hrm[order(hrm$sensor_position, hrm$datetime), ]
@@ -58,6 +83,54 @@ test_that("the spacing offset preview matches the correction", {
   expect_gt(nrow(pg$anchors), 0)
   b <- plotly::plotly_build(offset_plotly(pg$data, "gradient", NULL, pg$anchors, pg$breaks))
   expect_match(b$x$layout$title$text, "Zero-flow offset")
+})
+
+test_that("the segment inputs match the package's segments and give short arguments", {
+  skip_on_cran()
+  x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
+                         wood = "eucalyptus", site = list(tz = "UTC"))
+  x <- sapfluxr::calc_velocity(x, methods = "HRM")
+  days <- sort(unique(as.Date(x$velocity$datetime, tz = "UTC")))
+  # A break before the record makes no segment.
+  x <- sapfluxr::find_zero_flow(x, approach = "manual",
+                                dates = c(days[1] - 5, days[c(3, 6)]))
+
+  layout <- spacing_segment_layout(x)
+  y <- suppressWarnings(sapfluxr::correct_spacing(x, model = "segment", math = "linear"))
+  seg <- y$tree$spacing$segments
+  expect_identical(nrow(layout$segments), max(seg$segment))
+  outer <- seg[seg$sensor_position == "outer", ]
+  expect_equal(as.numeric(layout$segments$first), as.numeric(outer$first_reading))
+  expect_equal(as.numeric(layout$segments$last), as.numeric(outer$last_reading))
+
+  # Defaults give no arguments; one shared percentile gives one value.
+  n <- nrow(layout$segments)
+  none <- list(outer = rep(NA_real_, n), inner = rep(NA_real_, n))
+  expect_identical(segment_args(list(percentile = rep(0, n), manual = none, default = 0)), list())
+  expect_identical(segment_args(list(percentile = rep(5, n), manual = none, default = 0)),
+                   list(segment_percentile = 5))
+  typed <- none
+  typed$inner[2] <- -0.4
+  a <- segment_args(list(percentile = c(0, 5, 0), manual = typed, default = 0))
+  expect_identical(a$segment_percentile, c(0, 5, 0))
+  expect_identical(names(a$segment_offsets), "inner")
+
+  # The preview follows them, and the next visit starts from the last run.
+  pv <- spacing_offset_preview(x, "segment", segment_percentile = a$segment_percentile,
+                               segment_offsets = a$segment_offsets)
+  inner2 <- pv$segments[pv$segments$sensor_position == "inner" & pv$segments$segment == 2, ]
+  expect_equal(inner2$offset, -0.4)
+  z <- suppressWarnings(sapfluxr::correct_spacing(x, model = "segment", math = "linear",
+                                                  segment_percentile = a$segment_percentile,
+                                                  segment_offsets = a$segment_offsets))
+  start <- spacing_segment_start(z, layout)
+  expect_identical(start$percentile, c(0, 5, 0))
+  expect_identical(start$manual$inner[2], -0.4)
+  expect_true(all(is.na(start$manual$outer)))
+  expect_identical(segment_offset_label("outer", -0.26), "Outer (calc. -0.3)")
+  ui <- as.character(segment_inputs(shiny::NS("s"), layout, start, pv$segments))
+  expect_match(ui, "s-seg_off_inner_2")
+  expect_identical(nrow(segment_table(z$tree$spacing$segments, "UTC")), 2L * n)
 })
 
 test_that("wood reinstallations become the table the wound page edits", {
@@ -90,6 +163,27 @@ test_that("calibration diagnostics fit either side of a chosen threshold", {
   # No threshold: one straight line.
   one <- calibration_diagnostic_data(comp, NA_real_)
   expect_true(all(is.finite(one$fitted)))
+})
+
+test_that("calibration windows start at the settings and pass only changes", {
+  expect_identical(default_window(NULL, "MHR"), list(lower = 0.3, upper = NA_real_))
+  expect_identical(default_window(NULL, "Tmax_Klu_SG"), list(lower = 0.7, upper = 1))
+  expect_identical(default_window(NULL, "Unknown"), list(lower = 0, upper = NA_real_))
+
+  same <- list(MHR = list(lower = 0.3, upper = NA_real_),
+               Tmax_Coh = list(lower = 0.7, upper = 1))
+  expect_null(window_args(same, NULL))
+  changed <- list(MHR = list(lower = 0.2, upper = NA_real_),
+                  Tmax_Coh = list(lower = 0.7, upper = 0.9))
+  expect_identical(window_args(changed, NULL),
+                   list(MHR = c("0.2", "threshold"), Tmax_Coh = c(0.7, 0.9)))
+  # An emptied box keeps the setting.
+  expect_null(window_args(list(MHR = list(lower = NULL, upper = NA_real_)), NULL))
+
+  ui <- htmltools::renderTags(window_controls(shiny::NS("cal"), "MHR",
+                                              default_window(NULL, "MHR")))$html
+  expect_match(ui, "cal-win_lower_MHR", fixed = TRUE)
+  expect_match(ui, "cal-win_upper_mode_MHR", fixed = TRUE)
 })
 
 test_that("the corrections plot draws only the stages asked for", {

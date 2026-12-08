@@ -45,13 +45,20 @@ test_that("zero-flow candidates are found, chosen and recorded", {
     session$setInputs(crit_vpd_sd_max = 0.1)
     expect_null(criteria_arg("vpd"))
 
-    # The dendrometer limit is shown as a percentage and passed as a share.
-    expect_equal(dendro_default(), 5)
-    session$setInputs(crit_dendro_rate_pct = 5)
+    # Dendrometer: a steady stem, the fastest hourly change in sensor steps.
+    expect_equal(settings()$crit_dendro_rate_steps_max, 1)
+    session$setInputs(crit_dendro_rate_steps_max = 1)
     expect_null(criteria_arg("dendro"))
-    session$setInputs(crit_dendro_rate_pct = 3)
-    expect_identical(criteria_arg("dendro"), list(dendro = list(rate_rel_max = 0.03)))
-    session$setInputs(crit_dendro_rate_pct = 5)
+    session$setInputs(crit_dendro_rate_steps_max = 2)
+    expect_equal(criteria_arg("dendro"), list(dendro = list(rate_steps_max = 2)))
+    session$setInputs(crit_dendro_rate_steps_max = 1)
+
+    # Air temperature: steady over the window (range at most 2 degrees C).
+    expect_equal(settings()$crit_temperature_range_max, 2)
+    session$setInputs(crit_temperature_range_max = 1)
+    expect_equal(criteria_arg("temperature"), list(temperature = list(range_max = 1)))
+    session$setInputs(crit_temperature_range_max = 2)
+    expect_null(criteria_arg("temperature"))
 
     # Finding candidates records nothing; using them as found records the
     # approach's own call, with settings left alone kept out of it.
@@ -166,6 +173,11 @@ test_that("the dendrometer's fastest hourly change is shown as a percentage", {
   expect_identical(names(tab), c("Date", "Dendrometer fastest hourly change (% of daily swing)",
                                  "Dendrometer fastest hourly change"))
   expect_equal(tab[[2]], c(3.1, 12.4))
+
+  daily$dendro_rate_steps <- c(0.5, 3)
+  tab <- zero_flow_stat_table(daily, list(dendro = "rate_steps"))
+  expect_identical(names(tab), c("Date", "Dendrometer fastest hourly change (sensor steps)"))
+  expect_equal(tab[[2]], c(0.5, 3))
 })
 
 test_that("other sources are drawn on right-hand axes with their zeros aligned", {
@@ -191,7 +203,7 @@ test_that("other sources are drawn on right-hand axes with their zeros aligned",
   x_clean <- x
   x_clean$series <- cleaned
   clean_overlay <- zero_flow_overlays(x_clean, "dendro")[[1]]
-  expect_identical(clean_overlay$name, "Dendrometer TWD, cleaned (\u00b5m)")
+  expect_identical(clean_overlay$name, "Dendrometer TWD, checked (\u00b5m)")
   expect_equal(clean_overlay$data$value, cleaned$twd)
 
   series <- data.frame(datetime = x$weather$datetime, value = sin(seq_along(x$weather$datetime) / 30))

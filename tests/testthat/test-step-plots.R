@@ -68,9 +68,9 @@ test_that("the corrections plot shows each stage once, with the page's step in f
                     trace_names(b)))
 
   # Water use at every level.
-  for (level in c("daily", "hourly", "tree", "density")) {
+  for (level in c("daily", "hourly", "tree", "density", "cumulative")) {
     b <- plotly::plotly_build(flux_plotly(sapfluxr::plot_data(x, "flux", level = level), level))
-    expect_setequal(unique(trace_names(b)), c("HRM", "MHR"))
+    expect_setequal(unique(trace_names(b)), c("HRM", "MHR", "sDMA"))
     expect_identical(b$x$layout$uirevision, paste0("water_use_", level))
   }
   b <- plotly::plotly_build(flux_plotly(sapfluxr::plot_data(x, "flux", level = "daily"), "daily"))
@@ -79,6 +79,14 @@ test_that("the corrections plot shows each stage once, with the page's step in f
   expect_identical(b$x$data[[1]]$x[[1]], "2024-11-01")
   b <- plotly::plotly_build(flux_plotly(sapfluxr::plot_data(x, "flux", level = "density"), "density"))
   expect_false(is.null(b$x$layout$yaxis2))
+
+  # sDMA is offered first, labelled with its secondary method.
+  choices <- flux_method_choices(x)
+  expect_identical(unname(choices), c("sDMA", "HRM", "MHR"))
+  expect_identical(names(choices)[1], "sDMA (HRM + MHR)")
+  no_sdma <- x
+  no_sdma$velocity$vh_sdma_cm_hr <- NULL
+  expect_identical(unname(flux_method_choices(no_sdma)), c("HRM", "MHR"))
 
   # The pages draw them.
   project <- shiny::reactiveVal(x)
@@ -92,11 +100,25 @@ test_that("the corrections plot shows each stage once, with the page's step in f
   }
   shiny::testServer(mod_flux_server, args = list(project = project, status = status), {
     session$flushReact()
-    expect_identical(plot_methods_offered(), c("HRM", "MHR"))
+    expect_identical(plot_methods_offered(), c("sDMA", "HRM", "MHR"))
+    # sDMA is listed first among the methods to integrate.
+    expect_identical(shown_methods(), c("sDMA", "HRM", "MHR"))
     session$setInputs(plot_level = "density", plot_methods = "HRM", plot_layout = "together")
     expect_match(output$plot, "Sap flux density")
     expect_match(output$plot, "HRM (inner)", fixed = TRUE)
     expect_setequal(unique(plotted()$method), "HRM")
+  })
+  shiny::testServer(mod_explore_server, args = list(project = project), {
+    session$flushReact()
+    expect_identical(water_offered(), c("sDMA", "HRM", "MHR"))
+    session$setInputs(water_methods = c("sDMA", "HRM"), water_elements = c("title", "legend"))
+    expect_match(output$water_plot, "Cumulative sap flow")
+    expect_match(output$water_plot, "Days with no total", fixed = TRUE)
+  })
+  shiny::testServer(mod_flux_server, args = list(project = project, status = status), {
+    session$setInputs(plot_level = "cumulative", plot_methods = "sDMA",
+                      plot_elements = c("title", "subtitle"))
+    expect_match(output$plot, "Running total of daily tree sap flow")
   })
   shiny::testServer(mod_quality_server, args = list(project = project, status = status), {
     session$setInputs(plot_methods = "HRM", plot_layout = "separate", plot_elements = "title")
@@ -216,4 +238,65 @@ test_that("the sDMA line is coloured by the method each reading came from", {
   x <- list(zero_flow = list(anchors = data.frame(timestamp = as.POSIXct(NA)),
                              breaks = as.Date(c("2024-11-09", "2024-11-02"))))
   expect_equal(zero_flow_marks(x), as.Date(c("2024-11-02", "2024-11-09")))
+})
+
+test_that("the calibration page finds breakpoints and passes a changed window", {
+  skip_on_cran()
+  project <- shiny::reactiveVal(step_plot_project())
+  status <- shiny::reactive(sapfluxr::pipeline_status(project()))
+  shiny::testServer(mod_calibration_server, args = list(project = project, status = status), {
+    session$setInputs(secondary = "MHR", enhanced = FALSE, find = 1)
+    expect_false(is.null(found()))
+    expect_match(output$threshold_controls$html, "win_lower_MHR", fixed = TRUE)
+
+    # Left at the settings, no window is passed.
+    session$setInputs(win_lower_MHR = 0.3, win_upper_mode_MHR = "threshold")
+    expect_null(window_args(windows(), project()))
+
+    session$setInputs(win_lower_MHR = 0.2, run = 1)
+    expect_identical(step_args(project(), "calibrate_methods")$window,
+                     list(MHR = c("0.2", "threshold")))
+    fits <- project()$calibration$fits
+    expect_true(all(fits$window_lower_pe[fits$calibrated] == 0.2))
+  })
+})
+
+test_that("the Explore figures draw from the most processed sap flow", {
+  skip_on_cran()
+  x <- step_plot_project()
+  expect_identical(unname(figure_sources(x)), c("tree", "density", "velocity"))
+  expect_length(figure_sources(NULL), 0L)
+  project <- shiny::reactiveVal(x)
+
+  shiny::testServer(mod_figures_server, args = list(project = project), {
+    session$setInputs(figure = "diel", source = "tree", group = "none")
+    session$flushReact()
+    # sDMA is offered first, as on the Water use page.
+    expect_identical(offered(), c("sDMA", "HRM", "MHR"))
+    session$setInputs(methods = c("sDMA", "HRM"))
+    expect_s3_class(figure_plot(), "ggplot")
+    expect_setequal(unique(figure_plot()$data$method), c("sDMA", "HRM"))
+    for (f in c("fingerprint", "seasonal", "night_day")) {
+      session$setInputs(figure = f)
+      expect_s3_class(figure_plot(), "ggplot")
+    }
+    # This project has no weather or dendrometer: the figures say so.
+    session$setInputs(figure = "hysteresis")
+    expect_error(figure_plot(), "No VPD")
+    session$setInputs(figure = "dendro_flux")
+    expect_error(figure_plot(), "No dendrometer")
+
+    session$setInputs(figure = "diel", source = "density", sensors = "outer")
+    expect_identical(unique(figure_plot()$data$sensor_position), "outer")
+    session$setInputs(methods = character(0))
+    expect_error(figure_plot(), "Select at least one method")
+  })
+
+  # The clicked pulse's HRM window check sits under its trace.
+  shiny::testServer(mod_explore_server, args = list(project = project), {
+    clicked_pulse(x$velocity$pulse_id[[50]])
+    session$flushReact()
+    expect_match(output$pulse_window_ui$html, "pulse_window_plot")
+    expect_true(nzchar(output$pulse_window_plot$src))
+  })
 })

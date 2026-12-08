@@ -58,7 +58,8 @@ mod_zero_flow_ui <- function(id) {
               "VPD" = "vpd",
               "Dendrometer" = "dendro",
               "Soil moisture" = "soil",
-              "Wind" = "wind"
+              "Wind" = "wind",
+              "Air temperature" = "temperature"
             ),
             selected = c("velocity", "vpd")
           ),
@@ -100,21 +101,20 @@ mod_zero_flow_ui <- function(id) {
             condition = in_sources("dendro"),
             ns = ns,
             shiny::tags$h5("Dendrometer"),
-            shiny::numericInput(
-              ns("crit_dendro_rate_pct"),
-              label_help("Fastest hourly change at most (% of daily swing)", setting_help(
-                "The dendrometer is smoothed over an hour and its change over each",
-                "hour of the predawn window is taken; the fastest of those must be",
-                "at most this share of the typical daily swing (the median of the",
-                "week around that night). 5 means the stem moved by no more than",
-                "5% of its daily swing in any hour: it has stopped swelling. A",
-                "percentage, so any dendrometer's units and scale work, and the",
-                "swing follows the seasons. A change within one sensor step per hour",
-                "also passes: the sensor cannot show anything smaller. With a cleaned",
-                "record the test uses the jump-corrected values, and nights flagged",
-                "as not responding or settling in are decided by the other sources."
-              )),
-              value = NA, min = 0, step = 0.5
+            setting_numeric(
+              ns("crit_dendro_rate_steps_max"), "Fastest hourly change at most (sensor steps)",
+              paste(
+                "The stem must hold steady: a stem whose size does not change is",
+                "not taking water into storage. The dendrometer is smoothed over an",
+                "hour and its change over each hour of the predawn window is taken;",
+                "the fastest of those, in sensor steps, must be at most this. 1 means",
+                "no change the sensor can show. The stem does not have to be full:",
+                "in dry soil it settles below the previous day's size, and that",
+                "still counts. With a checked record the test uses the",
+                "jump-corrected values, and nights flagged as not responding or",
+                "settling in are decided by the other sources."
+              ),
+              min = 0, step = 1
             )
           ),
           shiny::conditionalPanel(
@@ -138,6 +138,21 @@ mod_zero_flow_ui <- function(id) {
               ns("crit_wind_mean_max"), "Mean at most (m/s)",
               "The predawn mean wind speed must be at or below this: still air.",
               min = 0, step = 0.1
+            )
+          ),
+          shiny::conditionalPanel(
+            condition = in_sources("temperature"),
+            ns = ns,
+            shiny::tags$h5("Air temperature"),
+            setting_numeric(
+              ns("crit_temperature_range_max"), "Range at most (\u00b0C)",
+              paste(
+                "Air temperature may change by at most this over the predawn",
+                "window. Cooling shrinks the stem and the dendrometer frame, which",
+                "can hide slow swelling, so this guards the dendrometer test. No",
+                "published threshold exists: 2 \u00b0C is a starting point."
+              ),
+              min = 0, step = 0.5
             )
           )
         ),
@@ -177,6 +192,15 @@ mod_zero_flow_ui <- function(id) {
             )
           ),
           shiny::uiOutput(ns("window_status"))
+        ),
+        shiny::conditionalPanel(
+          condition = "input.approach == 'stable'",
+          ns = ns,
+          setting_numeric(
+            ns("min_n_points"), "Fewest readings in the window",
+            "A night is judged only if the predawn window holds at least this many readings. Hourly data give one reading per hour of window, so widen the window or lower this.",
+            min = 1, step = 1
+          )
         ),
         shiny::conditionalPanel(
           condition = "input.approach == 'stable' || input.approach == 'changepoint'",
@@ -248,14 +272,14 @@ mod_zero_flow_ui <- function(id) {
           help_text(label_help(
             "The dendrometer line is not the raw measurement.",
             paste(
-              "When the record was cleaned on the Dendrometer page, it is shown as tree water",
+              "When the record was checked on the Dendrometer page, it is shown as tree water",
               "deficit: the largest stem size reached so far minus the current size, after",
               "sensor jumps were removed. 0 means the stem is as full as it has been; higher",
               "values are a growing deficit. Days flagged as not responding or settling in are",
-              "left out (gaps in the line). The zero-flow test uses the same cleaned record but",
+              "left out (gaps in the line). The zero-flow test uses the same checked record but",
               "looks for a plateau (the stem has stopped changing before dawn), not for a",
               "deficit of 0: in dry soil the stem may never refill fully even when sap flow has",
-              "stopped. An uncleaned record is shown as its change from its median."
+              "stopped. An unchecked record is shown as its change from its median."
             )
           ))
         )
@@ -337,12 +361,15 @@ mod_zero_flow_server <- function(id, project, status) {
       crit_velocity_sd_max = "zero_flow.criteria.velocity.sd_max",
       crit_vpd_mean_max = "zero_flow.criteria.vpd.mean_max",
       crit_vpd_sd_max = "zero_flow.criteria.vpd.sd_max",
-      crit_wind_mean_max = "zero_flow.criteria.wind.mean_max"
+      crit_wind_mean_max = "zero_flow.criteria.wind.mean_max",
+      crit_dendro_rate_steps_max = "zero_flow.criteria.dendro.rate_steps_max",
+      crit_temperature_range_max = "zero_flow.criteria.temperature.range_max"
     )
     settings <- follow_settings(
       session, project,
       numeric = c(
         min_segment_days = "zero_flow.min_segment_days",
+        min_n_points = "zero_flow.min_n_points",
         settle_hours = "zero_flow.cut_stem_settle_hours",
         criteria_ids
       ),
@@ -357,16 +384,6 @@ mod_zero_flow_server <- function(id, project, status) {
     shiny::observe({
       p <- soil_default()
       if (!is.na(p)) shiny::updateNumericInput(session, "crit_soil_percentile", value = p)
-    })
-
-    # The dendrometer limit is a share in the settings, shown as a percentage.
-    dendro_default <- shiny::reactive({
-      value <- analysis_setting(project(), "zero_flow.criteria.dendro.rate_rel_max")
-      if (is.numeric(value) && length(value) == 1L) value * 100 else NA_real_
-    })
-    shiny::observe({
-      p <- dendro_default()
-      if (!is.na(p)) shiny::updateNumericInput(session, "crit_dendro_rate_pct", value = p)
     })
 
     # The predawn window follows the settings until they change, like the
@@ -459,6 +476,7 @@ mod_zero_flow_server <- function(id, project, status) {
         }
         args$sources <- sources
         args$criteria <- criteria_arg(sources)
+        args$min_n_points <- changed("min_n_points")
         args$min_segment_days <- changed("min_segment_days")
       } else if (identical(approach, "changepoint")) {
         args$min_segment_days <- changed("min_segment_days")
@@ -492,12 +510,6 @@ mod_zero_flow_server <- function(id, project, status) {
         # (an atomic vector would replace them all).
         if (!is.null(value)) out[[source]] <- c(out[[source]], stats::setNames(list(value), parts[[4]]))
       }
-      if ("dendro" %in% sources) {
-        p <- num_or_null(input$crit_dendro_rate_pct)
-        if (!is.null(p) && !isTRUE(all.equal(p, dendro_default()))) {
-          out$dendro <- c(out$dendro, list(rate_rel_max = p / 100))
-        }
-      }
       if ("soil" %in% sources) {
         p <- num_or_null(input$crit_soil_percentile)
         if (!is.null(p) && !isTRUE(all.equal(p, soil_default()))) {
@@ -509,9 +521,8 @@ mod_zero_flow_server <- function(id, project, status) {
 
     # The inputs a search depends on, to tell when its results are out of date.
     search_ids <- c("approach", "sources", "predawn_mode", "static_window", "dawn_window",
-                    "min_segment_days",
+                    "min_segment_days", "min_n_points",
                     "penalty", "dates", "cut_time", "settle_hours", "crit_soil_percentile",
-                    "crit_dendro_rate_pct",
                     names(criteria_ids))
     search_inputs <- shiny::reactive({
       lapply(stats::setNames(nm = search_ids), function(id) input[[id]])
@@ -583,6 +594,7 @@ mod_zero_flow_server <- function(id, project, status) {
           "The settings have changed since these were found: press",
           "\"Find candidate days\" again to update them."
         ), warning = TRUE),
+        if (identical(cd$approach, "stable")) zero_flow_too_few_note(cd$daily, cd$min_n_points),
         help_text(paste0(found, text))
       )
     })
@@ -790,7 +802,49 @@ find_zero_flow_candidates <- function(x, args) {
     columns <- list(velocity = c("mean", "sd"))
   }
   list(approach = args$approach, args = args, table = table, daily = daily,
-       columns = columns, found_at = Sys.time())
+       columns = columns, min_n_points = run$parameters$min_n_points,
+       found_at = Sys.time())
+}
+
+#' Which nights had too few readings to be judged
+#'
+#' A source's night with too few readings in the predawn window fails it;
+#' nights the dendrometer cleaning left out pass unjudged and are not
+#' counted.
+#'
+#' @param daily The per-night table of a stable-nights search.
+#' @return Logical vector, one per night: `TRUE` when some source had too
+#'   few readings that night.
+#' @keywords internal
+#' @noRd
+zero_flow_too_few <- function(daily) {
+  cols <- grep("_enough_points$", names(daily), value = TRUE)
+  if (!is.data.frame(daily) || length(cols) == 0L) return(rep(FALSE, NROW(daily)))
+  Reduce(`|`, lapply(cols, function(col) {
+    pass <- daily[[sub("_enough_points$", "_pass", col)]]
+    daily[[col]] %in% FALSE & !pass %in% TRUE
+  }))
+}
+
+#' A warning about nights with too few readings
+#'
+#' @param daily The per-night table of a stable-nights search.
+#' @param min_n_points Fewest readings for a night to be judged.
+#' @return A status tag, or `NULL` when every night had enough readings.
+#' @keywords internal
+#' @noRd
+zero_flow_too_few_note <- function(daily, min_n_points) {
+  too_few <- zero_flow_too_few(daily)
+  if (!any(too_few)) return(NULL)
+  n_cols <- grep("_n_points$", names(daily), value = TRUE)
+  most <- suppressWarnings(max(unlist(daily[too_few, n_cols, drop = FALSE]), na.rm = TRUE))
+  zero_flow_status(sprintf(
+    paste("%d of %d night(s) had fewer than %s readings in the predawn window",
+          "(at most %d) and were not judged. Widen the predawn window or lower",
+          "\"Fewest readings in the window\"."),
+    sum(too_few), nrow(daily), format(min_n_points %||% "the fewest"),
+    as.integer(if (is.finite(most)) most else 0L)
+  ), warning = TRUE)
 }
 
 #' Every night judged, with the values that failed shaded
@@ -809,13 +863,19 @@ zero_flow_nights_datatable <- function(daily, columns) {
   first <- names(columns)[1]
   n_col <- paste0(first, "_n_points")
   if (n_col %in% names(daily)) shown[["Readings in window"]] <- daily[[n_col]]
+  too_few <- zero_flow_too_few(daily)
   shown$Passed <- ifelse(is.na(daily$pass_all), "Not judged",
-                         ifelse(daily$pass_all, "Yes", "No"))
+                         ifelse(daily$pass_all, "Yes",
+                                ifelse(too_few, "Too few readings", "No")))
   sources <- unique(source_of)
   for (source in sources) {
     pass <- daily[[paste0(source, "_pass")]]
-    shown[[paste0(".failed_", source)]] <- ifelse(pass %in% FALSE, "yes", "no")
+    # A night with too few readings fails on its count, not its values.
+    enough <- daily[[paste0(source, "_enough_points")]] %||% rep(TRUE, nrow(daily))
+    shown[[paste0(".failed_", source)]] <- ifelse(pass %in% FALSE & !enough %in% FALSE, "yes", "no")
   }
+  has_count <- "Readings in window" %in% names(shown)
+  if (has_count) shown$.failed_readings <- ifelse(too_few, "yes", "no")
   hidden <- which(startsWith(names(shown), ".failed_")) - 1L
   dt <- DT::datatable(
     shown, rownames = FALSE, selection = "none",
@@ -828,6 +888,10 @@ zero_flow_nights_datatable <- function(daily, columns) {
       valueColumns = paste0(".failed_", source),
       backgroundColor = DT::styleEqual("yes", "#F8D7DA")
     )
+  }
+  if (has_count) {
+    dt <- DT::formatStyle(dt, "Readings in window", valueColumns = ".failed_readings",
+                          backgroundColor = DT::styleEqual("yes", "#F8D7DA"))
   }
   DT::formatStyle(dt, "Passed", fontWeight = DT::styleEqual("Yes", "bold"))
 }
@@ -910,11 +974,12 @@ zero_flow_stat_table <- function(daily, columns, dates = NULL) {
                     check.names = FALSE)
   source_of <- character()
   labels <- c(velocity = "Sap flow", vpd = "VPD", dendro = "Dendrometer",
-              soil = "Soil moisture", wind = "Wind")
-  units <- c(velocity = "cm/hr", vpd = "kPa", wind = "m/s")
+              soil = "Soil moisture", wind = "Wind", temperature = "Air temperature")
+  units <- c(velocity = "cm/hr", vpd = "kPa", wind = "m/s", temperature = "\u00b0C")
   stat_labels <- c(mean = "mean", sd = "SD", max = "highest", min = "lowest",
                    range = "range", slope = "slope", slope_rel = "slope",
-                   rate = "fastest hourly change", rate_rel = "fastest hourly change")
+                   rate = "fastest hourly change", rate_rel = "fastest hourly change",
+                   rate_steps = "fastest hourly change")
   for (source in names(columns)) {
     for (stat in columns[[source]]) {
       col <- paste0(source, "_", stat)
@@ -922,7 +987,9 @@ zero_flow_stat_table <- function(daily, columns, dates = NULL) {
       value <- daily[[col]]
       unit <- if (source %in% names(units)) units[[source]] else NA_character_
       if (stat %in% c("slope", "slope_rel")) value <- abs(value)
-      if (identical(stat, "rate_rel")) {
+      if (identical(stat, "rate_steps")) {
+        unit <- "sensor steps"
+      } else if (identical(stat, "rate_rel")) {
         value <- value * 100
         unit <- "% of daily swing"
       } else if (identical(stat, "slope_rel")) {
@@ -1035,6 +1102,8 @@ zero_flow_overlays <- function(x, sources) {
       source,
       vpd = list(name = "VPD (kPa)", colour = "#0072B2", data = weather("vpd_kpa")),
       wind = list(name = "Wind (m/s)", colour = "#CC79A7", data = weather("wind_speed_m_s")),
+      temperature = list(name = "Air temperature (\u00b0C)", colour = "#D55E00",
+                         data = weather("air_temp_c")),
       soil = {
         d <- series("soil_moisture")
         list(name = paste0("Soil moisture (", unit_label(d, "units"), ")"),
@@ -1045,7 +1114,7 @@ zero_flow_overlays <- function(x, sources) {
         unit <- unit_label(d, "units")
         if (identical(unit, "um")) unit <- "\u00b5m"
         if (isTRUE(attr(d, "cleaned"))) {
-          list(name = paste0("Dendrometer TWD, cleaned (", unit, ")"),
+          list(name = paste0("Dendrometer TWD, checked (", unit, ")"),
                colour = "#009E73", data = d)
         } else {
           if (!is.null(d)) d$value <- d$value - stats::median(d$value, na.rm = TRUE)
@@ -1161,7 +1230,7 @@ zero_flow_source_counts <- function(daily) {
   pass_cols <- setdiff(grep("_pass$", names(daily), value = TRUE), "pass_all")
   if (length(pass_cols) < 2L) return("")
   labels <- c(velocity = "sap flow", vpd = "VPD", dendro = "dendrometer",
-              soil = "soil moisture", wind = "wind")
+              soil = "soil moisture", wind = "wind", temperature = "air temperature")
   sources <- sub("_pass$", "", pass_cols)
   counts <- vapply(pass_cols, function(col) {
     judged <- paste0(sub("_pass$", "", col), "_judged")

@@ -562,7 +562,7 @@ offset_plotly <- function(d, model = c("segment", "gradient"), minima = NULL,
 #' Build an interactive grid of calibration fits
 #'
 #' One panel per sensor (rows) and calibrated secondary method (columns): the
-#' paired readings in the handover window, the 1:1 line and the fitted curve,
+#' paired readings in the calibration window, the 1:1 line and the fitted curve,
 #' with the fit's equation in the corner.
 #'
 #' @param d Data frame from `sapfluxr::plot_data(x, "calibration")`:
@@ -676,7 +676,7 @@ calibration_plotly <- function(d, fits, filename = "calibration",
   }
   p <- classic_layout(
     p, "Method calibration",
-    paste0("Corrected HRM against each secondary method in the handover window, ",
+    paste0("Corrected HRM against each secondary method in the calibration window, ",
            "with the fitted calibration and the 1:1 line"),
     uirevision,
     legend_y = -0.16,
@@ -828,13 +828,15 @@ sdma_plotly <- function(d, layout = "separate", source = "sdma", filename = "sdm
 
 #' Build an interactive sap flow or sap flux density plot
 #'
-#' Daily totals are grouped bars; hourly totals and tree sap flow are lines;
+#' Daily totals are grouped bars; hourly totals, cumulative totals and tree
+#' sap flow are lines;
 #' sap flux density follows the sensor layout (one panel per sensor, the
 #' sensors together with the inner dotted, or one sensor). Colours follow the
 #' method.
 #'
 #' @param d Data frame from `sapfluxr::plot_data(x, "flux", level = level)`.
-#' @param level One of `"daily"`, `"hourly"`, `"tree"` or `"density"`.
+#' @param level One of `"daily"`, `"hourly"`, `"tree"`, `"density"` or
+#'   `"cumulative"` (running total of the daily totals).
 #' @param layout For sap flux density: `"separate"`, `"together"`, `"outer"`
 #'   or `"inner"`.
 #' @param source Plotly event source.
@@ -842,7 +844,7 @@ sdma_plotly <- function(d, layout = "separate", source = "sdma", filename = "sdm
 #' @return A plotly object.
 #' @keywords internal
 #' @noRd
-flux_plotly <- function(d, level = c("daily", "hourly", "tree", "density"),
+flux_plotly <- function(d, level = c("daily", "hourly", "tree", "density", "cumulative"),
                         layout = "separate", source = "water_use",
                         filename = "water_use") {
   level <- match.arg(level)
@@ -851,6 +853,9 @@ flux_plotly <- function(d, level = c("daily", "hourly", "tree", "density"),
   }
   spec <- switch(
     level,
+    cumulative = list(x = "date", y = "q_cumulative_l", title = "Cumulative sap flow",
+                      subtitle = "Running total of daily tree sap flow per method",
+                      y_title = "Sap flow (L)", hover = "%{y:,.0f} L"),
     daily = list(x = "date", y = "q_total_l", title = "Sap flow",
                  subtitle = "Daily tree sap flow per method",
                  y_title = "Sap flow (L/day)", hover = "%{y:.1f} L"),
@@ -885,6 +890,14 @@ flux_plotly <- function(d, level = c("daily", "hourly", "tree", "density"),
         plotly::add_trace(p_i, x = sub$x_val, y = sub[[spec$y]], type = "bar",
                           name = name, legendgroup = name, showlegend = show,
                           marker = list(color = col_m), hovertemplate = hover_tpl)
+      } else if (identical(level, "cumulative") && "days_missing" %in% names(sub)) {
+        plotly::add_trace(p_i, x = sub$x_val, y = sub[[spec$y]], customdata = sub$days_missing,
+                          type = "scatter", mode = "lines",
+                          name = name, legendgroup = name, showlegend = show,
+                          line = list(color = col_m, width = 1.5),
+                          hovertemplate = paste0("<b>%{fullData.name}</b><br>%{x}<br>",
+                                                 spec$hover, "<br>Days with no total: %{customdata}",
+                                                 "<extra></extra>"))
       } else {
         plotly::add_trace(p_i, x = sub$x_val, y = sub[[spec$y]],
                           type = "scattergl", mode = "lines",

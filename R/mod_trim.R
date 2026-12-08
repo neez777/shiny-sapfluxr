@@ -111,7 +111,7 @@ timeline_flag_text <- function(reason) {
 #' @noRd
 timeline_flag_help <- function() {
   paste(
-    "Cleaning the dendrometer record flags days when the sensor was not following the stem.",
+    "The Sensor checks on the Dendrometer page flag days when the sensor was not following the stem.",
     "Not responding: the daily swing stayed within the sensor's resolution for a week or more,",
     "as when the band is loose or the logger stopped recording.",
     "Settling in: after installation or a gap, the band beds in and the record ramps rather",
@@ -228,6 +228,30 @@ mod_trim_ui <- function(id) {
   )
 }
 
+#' A warning when the selected period is not the one applied
+#'
+#' @param applied Applied days (`Date`), or `NULL` when untrimmed.
+#' @param period Selected period (two `Date`s), or `NULL`.
+#' @param chosen Days the selection would keep.
+#' @return A warning tag, or `NULL` when the selection is applied (or there
+#'   is none).
+#' @keywords internal
+#' @noRd
+trim_pending_note <- function(applied, period, chosen) {
+  if (is.null(period) || length(chosen) == 0L) return(NULL)
+  if (!is.null(applied) && identical(sort(as.Date(applied)), sort(as.Date(chosen)))) return(NULL)
+  text <- if (is.null(applied)) {
+    "This period is selected but not applied: press Apply to trim to it."
+  } else {
+    "The selection differs from the days applied: press Apply to trim to it."
+  }
+  shiny::div(
+    class = "alert alert-warning",
+    style = "margin-top: 8px; padding: 6px 10px;",
+    shiny::icon("triangle-exclamation"), " ", text
+  )
+}
+
 #' Trim days page server
 #'
 #' @param id Module id.
@@ -291,12 +315,26 @@ mod_trim_server <- function(id, sources, site) {
       result$value
     })
 
-    # New or realigned data: the chosen days may no longer fit.
+    # New or realigned data (a new file, site or clock offset): the trimmed
+    # days are site dates, so they are kept wherever the data still reach
+    # them, and cleared only when none are left.
     shiny::observeEvent(sources(), {
-      if (!is.null(days())) {
+      d <- days()
+      if (is.null(d)) return()
+      ext <- tryCatch(extent(), error = function(e) NULL)
+      kept <- if (is.null(ext)) d[0] else d[d >= ext[1] & d <= ext[2]]
+      if (length(kept) == 0L) {
         days(NULL)
-        notify("The data changed, so the trimmed days were cleared. Trim again if needed.",
-               "warning")
+        notify(paste("The data changed and none of the trimmed days are in them now,",
+                     "so the trim was cleared. Trim again on the Trim days page."),
+               "warning", duration = 10)
+      } else if (length(kept) < length(d)) {
+        days(kept)
+        notify(sprintf("The data changed: the trim keeps the %d of %d days still in the data.",
+                       length(kept), length(d)), "warning", duration = 8)
+      } else {
+        notify(sprintf("The data changed: still trimmed to %s to %s.",
+                       format(min(d)), format(max(d))), "message", duration = 5)
       }
     }, ignoreInit = TRUE)
 
@@ -565,16 +603,23 @@ mod_trim_server <- function(id, sources, site) {
 
     output$apply_status <- shiny::renderUI({
       d <- days()
+      note <- trim_pending_note(d, period(), chosen())
       if (is.null(d)) {
-        return(help_text(style = "margin-top: 8px;", shiny::icon("info-circle"),
-                         " All loaded data are in use (no trimming applied)."))
+        return(shiny::tagList(
+          note,
+          help_text(style = "margin-top: 8px;", shiny::icon("info-circle"),
+                    " All loaded data are in use (no trimming applied).")
+        ))
       }
-      shiny::div(
-        style = "margin-top: 8px; padding: 8px 12px; background: #dff0d8; border-radius: 4px; color: #3c763d;",
-        shiny::icon("check-circle"),
-        sprintf(" Trimmed to %d %s, %s to %s.", length(d),
-                if (length(d) == 1L) "day" else "days",
-                format(min(d)), format(max(d)))
+      shiny::tagList(
+        note,
+        shiny::div(
+          style = "margin-top: 8px; padding: 8px 12px; background: #dff0d8; border-radius: 4px; color: #3c763d;",
+          shiny::icon("check-circle"),
+          sprintf(" Trimmed to %d %s, %s to %s.", length(d),
+                  if (length(d) == 1L) "day" else "days",
+                  format(min(d)), format(max(d)))
+        )
       )
     })
 

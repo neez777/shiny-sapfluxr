@@ -33,6 +33,11 @@ test_that("an unreadable or ambiguous file gives NA and a reason", {
   expect_true(is.na(res$kind))
   expect_true(nzchar(res$reason))
   expect_true(is.na(detect_heat_pulse_kind(tempfile())$kind))
+
+  bin <- tempfile(fileext = ".bin")
+  on.exit(unlink(bin), add = TRUE)
+  writeBin(as.raw(c(0xFF, 0xAA, 0xFE, 0xCD, 0x0F, 0x00, 0x01)), bin)
+  expect_identical(detect_heat_pulse_kind(bin)$kind, "pulses")
 })
 
 test_that("intervals read naturally", {

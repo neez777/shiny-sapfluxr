@@ -14,7 +14,7 @@ An interactive interface to the [sapfluxr](https://github.com/neez777/sapfluxr) 
 |---|---|
 | **Data input** › Site | `site_standard_tz()`: the site's local standard time becomes the analysis time zone |
 | **Data input** › Heat pulse data | `read_heat_pulse()` for raw temperature traces, or `read_velocity()` for velocities calculated by the logger (ICT SFM1, Implexx/Edaphic TOA5, generic CSV); `fix_clock_drift()`, `estimate_clock_offset()`, `apply_clock_offset()` |
-| **Data input** › Weather, Other series | `read_weather()`, `read_series()` (dendrometer, soil moisture) |
+| **Data input** › Weather, Dendrometer, Soil moisture | `read_weather()`, `read_series()` |
 | **Data input** › Trim days | `summarise_data_availability()`, `select_common_days()`, `trim_to_days()` |
 | **Setup** | probe and wood presets or YAML files, editable; `sapflow()` creates the analysis |
 | **Processing** | `calc_velocity()`, `flag_quality()`, `fill_gaps()`, `find_zero_flow()`, `correct_spacing()`, `correct_wound()`, `calibrate_methods()`, `apply_sdma()`, `calc_flux_density()`, `integrate_flux()`, `aggregate_flux()` |

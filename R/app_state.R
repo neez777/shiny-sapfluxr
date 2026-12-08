@@ -166,6 +166,27 @@ analysis_methods <- function(x) {
   list(methods = sort(unique(v$method)), sensors = unique(v$sensor_position))
 }
 
+#' Methods offered for water use
+#'
+#' The velocity methods, with sDMA first when [sapfluxr::apply_sdma()] has
+#' been applied: sap flux density then carries it as a method of its own.
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return Named character vector (labels are names, methods are values).
+#' @keywords internal
+#' @noRd
+flux_method_choices <- function(x) {
+  methods <- analysis_methods(x)$methods
+  out <- stats::setNames(methods, methods)
+  v <- if (is.null(x)) NULL else x$velocity
+  if (!is.null(v) && "vh_sdma_cm_hr" %in% names(v) && any(!is.na(v$vh_sdma_cm_hr))) {
+    secondary <- x$tree$sdma$secondary
+    label <- if (is.null(secondary)) "sDMA" else sprintf("sDMA (HRM + %s)", secondary)
+    out <- c(stats::setNames("sDMA", label), out)
+  }
+  out
+}
+
 #' Arguments a step was last run with
 #'
 #' @param x A `sapflow` object or `NULL`.

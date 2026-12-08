@@ -2,7 +2,8 @@
 #'
 #' Modelled on the earlier app: find each sensor and method's breakpoint,
 #' review the segmented regression and its residuals, keep the breakpoint or
-#' set a threshold by hand, then calibrate.
+#' set a threshold by hand, choose each method's calibration window in Peclet
+#' numbers, then calibrate.
 #'
 #' @param id Module namespace identifier.
 #' @keywords internal
@@ -52,13 +53,15 @@ mod_calibration_ui <- function(id) {
         ns = ns,
         shinydashboard::box(
           width = NULL,
-          title = "Thresholds",
+          title = "Thresholds and windows",
           status = "primary",
           solidHeader = TRUE,
           help_text(
-            "The threshold is the velocity below which HRM is reliable; each method",
-            "is calibrated to HRM below it. Keep the breakpoint found (Auto) or",
-            "enter your own (Manual) after looking at the plots."
+            "The threshold is the velocity below which HRM is reliable. Keep the",
+            "breakpoint found (Auto) or enter your own (Manual) after looking at the",
+            "plots. Each method is fitted to HRM only inside its window, from a",
+            "P\u00e9clet number up to the threshold or to a second P\u00e9clet number,",
+            "so that both methods respond to flow there."
           ),
           shiny::uiOutput(ns("threshold_controls")),
           shiny::actionButton(
@@ -169,10 +172,13 @@ mod_calibration_server <- function(id, project, status) {
         notify("Tick at least one method to calibrate.", "warning")
         return()
       }
+      # The breakpoints do not depend on the window, so they are found with
+      # every reading up to the threshold: a narrow window cannot hide them.
       result <- shiny::withProgress(
         message = "Finding breakpoints", value = 0.5,
         capture_conditions(function() {
-          sapfluxr::calibrate_methods(x, secondary = sec, regression = regression())
+          sapfluxr::calibrate_methods(x, secondary = sec, regression = regression(),
+                                      window = c(0, "threshold"), min_points = 1)
         })
       )
       if (!is.null(result$error)) {
@@ -191,13 +197,15 @@ mod_calibration_server <- function(id, project, status) {
                          "straight away with the breakpoints found automatically."))
       }
       fits <- f$fits
+      x <- shiny::isolate(project())
       rows <- lapply(unique(fits$method), function(m) {
         sensor_rows <- lapply(plot_sensor_order(fits$sensor_position[fits$method == m]), function(s) {
           fit <- fits[fits$method == m & fits$sensor_position == s, , drop = FALSE][1, ]
           id <- paste0(s, "_", m)
+          seg_r2 <- f$comparisons[[id]]$r_squared %||% NA_real_
           found_txt <- if (is.finite(fit$threshold)) {
             sprintf("%.1f cm/hr%s", fit$threshold,
-                    if (is.finite(fit$r_squared)) sprintf(" (R\u00b2 %.2f)", fit$r_squared) else "")
+                    if (is.finite(seg_r2)) sprintf(" (R\u00b2 %.2f)", seg_r2) else "")
           } else {
             "none found"
           }
@@ -227,9 +235,26 @@ mod_calibration_server <- function(id, project, status) {
             )
           )
         })
-        shiny::tagList(shiny::tags$h5(m, style = "border-bottom: 1px solid #ddd;"), sensor_rows)
+        shiny::tagList(shiny::tags$h5(m, style = "border-bottom: 1px solid #ddd;"),
+                       sensor_rows, window_controls(ns, m, default_window(x, m)))
       })
       shiny::tagList(rows)
+    })
+
+    # Each method's window as entered, by method name.
+    windows <- shiny::reactive({
+      f <- found()
+      if (is.null(f)) return(NULL)
+      methods <- unique(f$fits$method)
+      stats::setNames(lapply(methods, function(m) {
+        mode <- input[[paste0("win_upper_mode_", m)]] %||% "threshold"
+        list(lower = num_or_null(input[[paste0("win_lower_", m)]]),
+             upper = if (identical(mode, "peclet")) {
+               num_or_null(input[[paste0("win_upper_", m)]]) %||% NA_real_
+             } else {
+               NA_real_
+             })
+      }), methods)
     })
 
     # Manual thresholds as calibrate_methods() takes them: c(outer_MHR = 7).
@@ -300,7 +325,8 @@ mod_calibration_server <- function(id, project, status) {
       args <- list(
         secondary = sec,
         threshold = manual_thresholds(),
-        regression = setting_arg(regression(), regression_default())
+        regression = setting_arg(regression(), regression_default()),
+        window = window_args(windows(), project())
       )
       run_step(project, "calibrate_methods", args, label = "Calibration")
     })
@@ -336,6 +362,101 @@ calibration_key <- function(x) {
   keep <- !steps %in% c("calibrate_methods", "apply_sdma", "calc_flux_density",
                         "integrate_flux", "aggregate_flux")
   x$history[keep]
+}
+
+#' The configured calibration window for a method
+#'
+#' As `calibrate_methods()` looks it up: the method, the method without its
+#' `_SG` suffix, then the default.
+#'
+#' @param x A `sapflow` object or `NULL` (package settings).
+#' @param method Secondary method name.
+#' @return `list(lower, upper)` in Peclet numbers; `upper` is `NA` for "up to
+#'   the threshold".
+#' @keywords internal
+#' @noRd
+default_window <- function(x, method) {
+  config <- analysis_setting(x, "calibration.window") %||% list()
+  for (key in unique(c(method, sub("_SG$", "", method), "default"))) {
+    if (key %in% names(config)) {
+      w <- unlist(config[[key]], use.names = FALSE)
+      if (length(w) != 2L) break
+      up <- w[[2L]]
+      return(list(
+        lower = as.numeric(w[[1L]]),
+        upper = if (identical(tolower(as.character(up)), "threshold")) NA_real_ else as.numeric(up)
+      ))
+    }
+  }
+  list(lower = 0, upper = NA_real_)
+}
+
+#' The window argument for calibrate_methods()
+#'
+#' Only the methods whose window differs from the settings, so the script
+#' stays short.
+#'
+#' @param windows Named list by method of `list(lower, upper)`, as entered.
+#' @param x A `sapflow` object, for the settings.
+#' @return A named list such as `list(MHR = c(0.2, "threshold"))`, or `NULL`.
+#' @keywords internal
+#' @noRd
+window_args <- function(windows, x) {
+  out <- list()
+  for (m in names(windows)) {
+    w <- windows[[m]]
+    if (is.null(w$lower) || !is.finite(w$lower)) next
+    d <- default_window(x, m)
+    same_upper <- if (is.na(w$upper)) is.na(d$upper) else isTRUE(all.equal(w$upper, d$upper))
+    if (isTRUE(all.equal(w$lower, d$lower)) && same_upper) next
+    out[[m]] <- if (is.na(w$upper)) c(w$lower, "threshold") else c(w$lower, w$upper)
+  }
+  if (length(out) == 0L) NULL else out
+}
+
+#' Window inputs for one method
+#'
+#' @param ns Namespace function.
+#' @param method Secondary method name.
+#' @param window Its starting window, from `default_window()`.
+#' @return UI tags.
+#' @keywords internal
+#' @noRd
+window_controls <- function(ns, method, window) {
+  mode_id <- ns(paste0("win_upper_mode_", method))
+  shiny::div(
+    style = "margin-bottom: 10px;",
+    shiny::tags$strong(label_help(
+      "Window (P\u00e9clet)",
+      paste("Readings used to fit this method to HRM. P\u00e9clet numbers come from",
+            "spacing-corrected HRM before wound correction, as for sDMA. MHR is flat",
+            "at low flow and Tmax meets HRM only from about 0.7, so their windows",
+            "start above zero.")
+    )),
+    shiny::fluidRow(
+      shiny::column(
+        4,
+        shiny::numericInput(ns(paste0("win_lower_", method)), "From",
+                            value = window$lower, min = 0, step = 0.05, width = "100%")
+      ),
+      shiny::column(
+        4,
+        shiny::selectInput(mode_id, "To",
+                           choices = c("Threshold" = "threshold", "P\u00e9clet" = "peclet"),
+                           selected = if (is.na(window$upper)) "threshold" else "peclet",
+                           width = "100%")
+      ),
+      shiny::column(
+        4,
+        shiny::conditionalPanel(
+          condition = sprintf("input['%s'] == 'peclet'", mode_id),
+          shiny::numericInput(ns(paste0("win_upper_", method)), "P\u00e9clet",
+                              value = if (is.na(window$upper)) 1 else window$upper,
+                              min = 0, step = 0.05, width = "100%")
+        )
+      )
+    )
+  )
 }
 
 #' Paired readings and the two-segment fit for one sensor and method

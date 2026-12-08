@@ -48,6 +48,18 @@ mod_spacing_ui <- function(id) {
         help_text(
           "Needle distances from Tmax needs raw temperature traces and an independently measured thermal diffusivity (k), and ignores the model."
         ),
+        shiny::conditionalPanel(
+          condition = "input.model == 'segment' && input.math != 'tmax_geometry'",
+          ns = ns,
+          shiny::tags$h5("Segments", style = "border-bottom: 1px solid #ddd; margin-top: 15px;"),
+          help_text(
+            "Each segment's offset is a percentile of its readings: 0 is the lowest",
+            "reading; 5 sets aside the lowest 5% as outliers (95% of readings lie",
+            "above it). The calculated offset is shown by each sensor. Type an",
+            "offset to use your own; leave it blank to keep the calculated one."
+          ),
+          shiny::uiOutput(ns("segments_ui"))
+        ),
         shiny::actionButton(
           ns("run"),
           "Correct",
@@ -74,10 +86,10 @@ mod_spacing_ui <- function(id) {
         plotly::plotlyOutput(ns("offset_plot"), height = "460px"),
         help_text(
           "The offset the chosen model takes off, before you correct. Segments:",
-          "each segment between zero-flow days is offset by its lowest velocity",
-          "(the marked point). Gradient: the offset is joined between the",
-          "zero-flow anchors (diamonds). It follows the model and range settings",
-          "on the left."
+          "each segment between zero-flow days is offset by the chosen",
+          "percentile of its readings (0: its lowest velocity, the marked point)",
+          "or by the offset you typed. Gradient: the offset is joined between the",
+          "zero-flow anchors (diamonds). It follows the settings on the left."
         )
       )),
       corrections_box_ui(ns, collapsed = TRUE),
@@ -108,13 +120,83 @@ mod_spacing_server <- function(id, project, status) {
       step_banner(step_state(status(), "correct_spacing"), "Spacing correction")
     })
 
+    # The segments, from the analysis alone, so that their inputs are drawn
+    # again only when the segments themselves change.
+    segment_layout <- shiny::reactiveVal(NULL)
+    shiny::observe({
+      layout <- spacing_segment_layout(project())
+      if (!identical(layout, shiny::isolate(segment_layout()))) segment_layout(layout)
+    })
+
+    output$segments_ui <- shiny::renderUI({
+      layout <- segment_layout()
+      if (is.null(layout) || nrow(layout$segments) == 0L) {
+        return(help_text("Find the zero-flow days to see the segments."))
+      }
+      start <- spacing_segment_start(shiny::isolate(project()), layout)
+      pv <- tryCatch(shiny::isolate(preview()), error = function(e) NULL)
+      calculated <- if (is.list(pv) && !inherits(pv, "preview_error")) pv$segments
+      segment_inputs(ns, layout, start, calculated)
+    })
+
+    # Percentile and typed offsets, as entered.
+    segment_settings <- shiny::reactive({
+      layout <- segment_layout()
+      if (is.null(layout)) return(NULL)
+      n <- nrow(layout$segments)
+      default <- analysis_setting(project(), "spacing.segment_percentile") %||% 0
+      pct <- vapply(seq_len(n), function(i) {
+        num_or_null(input[[paste0("seg_pct_", i)]]) %||% default
+      }, numeric(1))
+      manual <- lapply(stats::setNames(nm = layout$sensors), function(s) {
+        vapply(seq_len(n), function(i) {
+          num_or_null(input[[paste0("seg_off_", s, "_", i)]]) %||% NA_real_
+        }, numeric(1))
+      })
+      list(percentile = pct, manual = manual, default = default)
+    })
+
     shiny::observeEvent(input$run, {
-      args <- list(
+      segment <- identical(input$model, "segment") && !identical(input$math, "tmax_geometry")
+      seg <- if (segment) segment_args(segment_settings()) else list()
+      args <- c(list(
         model = input$model,
         math = input$math,
         edge = if (identical(input$model, "gradient")) input$edge else NULL
-      )
+      ), seg)
       run_step(project, "correct_spacing", args, label = "Spacing correction")
+    })
+
+    # The offset the settings would remove, on a copy of the analysis.
+    preview <- shiny::reactive({
+      x <- project()
+      shiny::req(x, !is.null(x$zero_flow), !identical(input$math, "tmax_geometry"))
+      model <- input$model %||% "segment"
+      seg <- if (identical(model, "segment")) segment_args(segment_settings()) else list()
+      tryCatch(
+        spacing_offset_preview(x, model, input$edge %||% "extend",
+                               segment_percentile = seg$segment_percentile,
+                               segment_offsets = seg$segment_offsets),
+        error = function(e) structure(list(message = conditionMessage(e)), class = "preview_error")
+      )
+    })
+
+    # Each sensor's calculated offset beside its box, while the boxes are on
+    # screen (so the preview is not run for other pages).
+    shiny::observe({
+      hidden <- session$clientData[[paste0("output_", ns("segments_ui"), "_hidden")]]
+      if (!isFALSE(hidden)) return()
+      pv <- preview()
+      layout <- shiny::isolate(segment_layout())
+      seg <- if (!inherits(pv, "preview_error")) pv$segments
+      if (is.null(seg) || is.null(layout) || nrow(seg) == 0L) return()
+      for (k in seq_len(nrow(seg))) {
+        s <- seg$sensor_position[k]
+        shiny::updateNumericInput(
+          session, paste0("seg_off_", s, "_", seg$segment[k]),
+          label = segment_offset_label(s, seg$calculated[k])
+        )
+      }
     })
 
     # Open the box the user needs next: the offset before correcting, the
@@ -147,10 +229,8 @@ mod_spacing_server <- function(id, project, status) {
         "Needle distances from Tmax does not use an offset model."
       ))
       model <- input$model %||% "segment"
-      preview <- tryCatch(
-        spacing_offset_preview(x, model, input$edge %||% "extend"),
-        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
-      )
+      preview <- preview()
+      shiny::validate(shiny::need(!inherits(preview, "preview_error"), preview$message))
       p <- offset_plotly(
         preview$data, model = model, minima = preview$minima,
         anchors = preview$anchors, breaks = preview$breaks,
@@ -182,6 +262,10 @@ mod_spacing_server <- function(id, project, status) {
           "Run spacing correction to see offsets."
         )
       )
+      segments <- x$tree$spacing$segments
+      if (is.data.frame(segments) && nrow(segments) > 0L) {
+        return(app_table(segment_table(segments, x$tree$site$tz %||% "UTC")))
+      }
       hrm <- vel[vel$method == "HRM", , drop = FALSE]
       shiny::validate(
         shiny::need(nrow(hrm) > 0, "No HRM velocity rows are available.")
@@ -263,10 +347,14 @@ mod_spacing_server <- function(id, project, status) {
 #'   `anchors` and `breaks`.
 #' @keywords internal
 #' @noRd
-spacing_offset_preview <- function(x, model = c("segment", "gradient"), edge = "extend") {
+spacing_offset_preview <- function(x, model = c("segment", "gradient"), edge = "extend",
+                                   segment_percentile = NULL, segment_offsets = NULL) {
   model <- match.arg(model)
-  y <- suppressWarnings(sapfluxr::correct_spacing(x, model = model, math = "linear",
-                                                  edge = edge))
+  y <- suppressWarnings(sapfluxr::correct_spacing(
+    x, model = model, math = "linear", edge = edge,
+    segment_percentile = if (identical(model, "segment")) segment_percentile,
+    segment_offsets = if (identical(model, "segment")) segment_offsets
+  ))
   v <- y$velocity
   method <- x$zero_flow$reference$method %||% "HRM"
   v <- v[v$method %in% method & v$sensor_position %in% c("outer", "inner") &
@@ -293,7 +381,179 @@ spacing_offset_preview <- function(x, model = c("segment", "gradient"), edge = "
     })
     minima <- do.call(rbind, rows)
   }
-  list(data = d, minima = minima, anchors = x$zero_flow$anchors, breaks = breaks)
+  list(data = d, minima = minima, anchors = x$zero_flow$anchors, breaks = breaks,
+       segments = y$tree$spacing$segments)
+}
+
+#' The segments of the segment model, from the zero-flow breaks
+#'
+#' As `correct_spacing()` forms them: from the first reading to midnight
+#' starting each break date (site time) and on to the last reading; breaks
+#' outside the record are dropped.
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return `NULL` before zero-flow days are found, else a list of
+#'   `segments` (data frame of `segment`, `first` and `last` reading times)
+#'   and `sensors` (those with HRM readings).
+#' @keywords internal
+#' @noRd
+spacing_segment_layout <- function(x) {
+  if (is.null(x) || is.null(x$zero_flow) || !is.data.frame(x$velocity)) return(NULL)
+  method <- x$zero_flow$reference$method %||% "HRM"
+  v <- x$velocity
+  v <- v[v$method %in% method & v$sensor_position %in% c("outer", "inner") &
+           !is.na(v$datetime), c("datetime", "sensor_position"), drop = FALSE]
+  if (nrow(v) == 0L) return(NULL)
+  tz <- x$tree$site$tz %||% "UTC"
+  first <- min(v$datetime)
+  last <- max(v$datetime)
+  cuts <- as.POSIXct(as.character(sort(unique(x$zero_flow$breaks))), tz = tz)
+  cuts <- cuts[cuts >= first & cuts < last]
+  seg <- findInterval(as.numeric(v$datetime), as.numeric(cuts), left.open = TRUE) + 1L
+  n <- length(cuts) + 1L
+  times <- split(v$datetime, factor(seg, levels = seq_len(n)))
+  pick <- function(f) {
+    out <- lapply(times, function(t) if (length(t)) f(t) else as.POSIXct(NA))
+    as.POSIXct(unlist(out), origin = "1970-01-01", tz = tz)
+  }
+  list(
+    segments = data.frame(segment = seq_len(n), first = pick(min), last = pick(max)),
+    sensors = intersect(c("outer", "inner"), unique(v$sensor_position))
+  )
+}
+
+#' The percentile and typed offsets to start the segment inputs with
+#'
+#' Those of the last segment-model correction when it had the same segments,
+#' else the percentile from the settings and no typed offsets.
+#'
+#' @param x A `sapflow` object.
+#' @param layout From `spacing_segment_layout()`.
+#' @return List of `percentile` (one per segment) and `manual` (by sensor,
+#'   one per segment, `NA` for none).
+#' @keywords internal
+#' @noRd
+spacing_segment_start <- function(x, layout) {
+  n <- nrow(layout$segments)
+  default <- analysis_setting(x, "spacing.segment_percentile") %||% 0
+  out <- list(percentile = rep(default, n),
+              manual = lapply(stats::setNames(nm = layout$sensors), function(s) rep(NA_real_, n)))
+  last <- x$tree$spacing$segments
+  if (!is.data.frame(last) || nrow(last) == 0L || max(last$segment) != n) return(out)
+  for (s in layout$sensors) {
+    rows <- last[last$sensor_position == s, , drop = FALSE]
+    if (nrow(rows) == 0L) next
+    out$percentile[rows$segment] <- rows$percentile
+    out$manual[[s]][rows$segment] <- rows$manual
+  }
+  out
+}
+
+#' The label of a segment's offset box
+#'
+#' @param sensor `"outer"` or `"inner"`.
+#' @param calculated The calculated offset, cm/hr.
+#' @return Label text.
+#' @keywords internal
+#' @noRd
+segment_offset_label <- function(sensor, calculated) {
+  name <- if (identical(sensor, "outer")) "Outer" else "Inner"
+  if (length(calculated) == 1L && is.finite(calculated)) {
+    sprintf("%s (calc. %.1f)", name, calculated)
+  } else {
+    name
+  }
+}
+
+#' Inputs for each segment's percentile and typed offsets
+#'
+#' @param ns Namespace function.
+#' @param layout From `spacing_segment_layout()`.
+#' @param start From `spacing_segment_start()`.
+#' @param calculated Optional segment table of a preview (`segment`,
+#'   `sensor_position`, `calculated`), for the labels.
+#' @return UI tags.
+#' @keywords internal
+#' @noRd
+segment_inputs <- function(ns, layout, start, calculated = NULL) {
+  seg <- layout$segments
+  width <- if (length(layout$sensors) == 2L) 4L else 6L
+  calc_of <- function(s, i) {
+    if (!is.data.frame(calculated)) return(NA_real_)
+    v <- calculated$calculated[calculated$sensor_position == s & calculated$segment == i]
+    if (length(v)) v[[1]] else NA_real_
+  }
+  rows <- lapply(seq_len(nrow(seg)), function(i) {
+    when <- if (is.na(seg$first[i])) "no readings" else paste(
+      format(seg$first[i], "%d %b %Y"), "to", format(seg$last[i], "%d %b %Y")
+    )
+    shiny::div(
+      style = "margin-bottom: 4px;",
+      shiny::tags$strong(sprintf("Segment %d", i)),
+      shiny::tags$span(style = "color: #777; font-size: 0.9em;", paste0(" ", when)),
+      shiny::fluidRow(
+        shiny::column(width, shiny::numericInput(
+          ns(paste0("seg_pct_", i)), "Percentile", value = start$percentile[i],
+          min = 0, max = 100, step = 1, width = "100%"
+        )),
+        lapply(layout$sensors, function(s) {
+          shiny::column(width, shiny::numericInput(
+            ns(paste0("seg_off_", s, "_", i)), segment_offset_label(s, calc_of(s, i)),
+            value = start$manual[[s]][i], step = 0.1, width = "100%"
+          ))
+        })
+      )
+    )
+  })
+  shiny::tagList(rows)
+}
+
+#' The segment arguments for correct_spacing()
+#'
+#' Only what differs from the settings, so the script stays short: one
+#' percentile when every segment has the same, and only sensors with a typed
+#' offset.
+#'
+#' @param settings From the page: `percentile` (one per segment), `manual`
+#'   (by sensor) and `default` (the settings' percentile).
+#' @return List with `segment_percentile` and `segment_offsets` where set.
+#' @keywords internal
+#' @noRd
+segment_args <- function(settings) {
+  if (is.null(settings) || length(settings$percentile) == 0L) return(list())
+  out <- list()
+  pct <- settings$percentile
+  if (length(unique(pct)) == 1L) {
+    if (!isTRUE(all.equal(pct[[1]], settings$default))) out$segment_percentile <- pct[[1]]
+  } else {
+    out$segment_percentile <- pct
+  }
+  typed <- Filter(function(o) any(is.finite(o)), settings$manual)
+  if (length(typed)) out$segment_offsets <- typed
+  out
+}
+
+#' The segments as shown after correcting
+#'
+#' @param segments `x$tree$spacing$segments`.
+#' @param tz Site time zone.
+#' @return Data frame with plain headings.
+#' @keywords internal
+#' @noRd
+segment_table <- function(segments, tz) {
+  data.frame(
+    Segment = segments$segment,
+    Sensor = segments$sensor_position,
+    `First reading` = format(segments$first_reading, "%Y-%m-%d %H:%M", tz = tz),
+    `Last reading` = format(segments$last_reading, "%Y-%m-%d %H:%M", tz = tz),
+    Readings = segments$n_readings,
+    `Minimum (cm/hr)` = round(segments$minimum, 2),
+    Percentile = segments$percentile,
+    `Calculated (cm/hr)` = segments$calculated,
+    `Typed (cm/hr)` = segments$manual,
+    `Offset used (cm/hr)` = segments$offset,
+    check.names = FALSE
+  )
 }
 
 #' Times to mark on the corrections plot

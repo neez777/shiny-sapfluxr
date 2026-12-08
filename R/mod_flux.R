@@ -68,7 +68,7 @@ mod_flux_ui <- function(id) {
           ns("methods"),
           label_help(
             "Methods",
-            "Every method is ticked to start with. A method with no sap flux density values (for example Tmax when flow was too slow) is left out of the totals rather than shown as zero."
+            "When sDMA has been applied it is listed first and is the only method ticked to start with; otherwise every method is ticked. Tick others to compare them. A method with no sap flux density values (for example Tmax when flow was too slow) is left out of the totals rather than shown as zero."
           ),
           choices = character(0),
           selected = character(0)
@@ -147,6 +147,7 @@ mod_flux_ui <- function(id) {
               "Level",
               choices = c(
                 "Daily totals" = "daily",
+                "Cumulative totals" = "cumulative",
                 "Hourly totals" = "hourly",
                 "Whole-tree flow" = "tree",
                 "Sap flux density" = "density"
@@ -210,19 +211,27 @@ mod_flux_server <- function(id, project, status) {
       step_banner(step_state(status(), "aggregate_flux"), "Aggregation")
     )
 
-    # Every method starts ticked; methods ticked before stay as they were.
+    # sDMA, when applied, is listed first and is the only method ticked to
+    # start with; otherwise every method starts ticked. Methods ticked before
+    # stay as they were.
     shown_methods <- shiny::reactiveVal(character(0))
     shiny::observe({
       x <- project()
-      methods <- analysis_methods(x)$methods
+      choices <- flux_method_choices(x)
+      methods <- unname(choices)
       current <- shiny::isolate(input$methods)
       added <- setdiff(methods, shiny::isolate(shown_methods()))
-      selected <- union(intersect(current, methods), added)
+      selected <- intersect(current, methods)
+      if ("sDMA" %in% added) {
+        selected <- "sDMA"
+      } else if (!"sDMA" %in% methods) {
+        selected <- union(selected, added)
+      }
       shown_methods(methods)
       shiny::updateCheckboxGroupInput(
         session,
         "methods",
-        choices = methods,
+        choices = choices,
         selected = selected
       )
     })
@@ -275,7 +284,7 @@ mod_flux_server <- function(id, project, status) {
         return()
       }
       # All ticked: leave it to integrate_flux(), which skips methods without values.
-      if (setequal(selected_methods, analysis_methods(project())$methods)) {
+      if (setequal(selected_methods, unname(flux_method_choices(project())))) {
         selected_methods <- NULL
       }
 
@@ -308,7 +317,8 @@ mod_flux_server <- function(id, project, status) {
       fl <- if (!is.null(x)) x$flux else NULL
       tabs <- Filter(is.data.frame, fl[c("density", "tree", "hourly", "daily")])
       m <- unique(unlist(lapply(tabs, function(t) as.character(t$method))))
-      sort(m[!is.na(m)])
+      m <- sort(m[!is.na(m)])
+      c(intersect("sDMA", m), setdiff(m, "sDMA"))
     })
     plot_methods_offered <- shiny::reactiveVal(NULL)
     shiny::observe({
@@ -327,7 +337,7 @@ mod_flux_server <- function(id, project, status) {
       shiny::req(x)
       level <- input$plot_level %||% "daily"
       shiny::validate(shiny::need(
-        !is.null(x$flux) && !is.null(x$flux[[level]]),
+        !is.null(x$flux) && !is.null(x$flux[[flux_table(level)]]),
         "Run the flux steps to see this level."
       ))
       d <- tryCatch(
@@ -362,6 +372,7 @@ mod_flux_server <- function(id, project, status) {
       level_label <- switch(
         level,
         daily = "daily totals",
+        cumulative = "cumulative totals",
         hourly = "hourly totals",
         tree = "whole-tree flow",
         density = "sap flux density",
@@ -369,7 +380,7 @@ mod_flux_server <- function(id, project, status) {
       )
       shiny::validate(
         shiny::need(
-          !is.null(x$flux) && !is.null(x$flux[[level]]),
+          !is.null(x$flux) && !is.null(x$flux[[flux_table(level)]]),
           paste0("Run the flux steps to see ", level_label, ".")
         )
       )
@@ -439,4 +450,14 @@ tree_dimensions <- function(x) {
     value <- if (is.list(tm)) tm[[id]] else NULL
     if (is.numeric(value) && length(value) == 1L && is.finite(value)) value else NULL
   })
+}
+
+#' Flux table a water use plot level is drawn from
+#'
+#' @param level Plot level.
+#' @return Name of the table in `x$flux`.
+#' @keywords internal
+#' @noRd
+flux_table <- function(level) {
+  if (identical(level, "cumulative")) "daily" else level
 }

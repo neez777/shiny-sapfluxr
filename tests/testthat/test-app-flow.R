@@ -72,7 +72,7 @@ test_that("the example analysis runs through every page", {
     session$setInputs(`sdma-run` = 1)
     session$setInputs(`water_use-temperature` = "constant", `water_use-run_density` = 1)
     session$setInputs(`water_use-method` = "linear_decay", `water_use-sensors` = c("outer", "inner"),
-                      `water_use-methods` = c("HRM", "MHR"), `water_use-run_integrate` = 1)
+                      `water_use-methods` = c("sDMA", "HRM", "MHR"), `water_use-run_integrate` = 1)
     session$setInputs(`water_use-periods` = c("daily", "hourly"),
                       `water_use-min_completeness` = 0, `water_use-run_aggregate` = 1)
     # Values left at the settings stay out of the step calls (and the script).
@@ -80,6 +80,7 @@ test_that("the example analysis runs through every page", {
     expect_null(step_args(project(), "find_zero_flow")$min_segment_days)
     expect_null(step_args(project(), "calibrate_methods")$regression)
     expect_null(step_args(project(), "calibrate_methods")$threshold)
+    expect_null(step_args(project(), "calibrate_methods")$window)
     expect_null(step_args(project(), "integrate_flux")$methods)
     expect_null(step_args(project(), "aggregate_flux")$min_completeness)
 

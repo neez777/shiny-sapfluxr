@@ -32,6 +32,18 @@ detect_heat_pulse_kind <- function(path) {
     # gzfile() reads compressed and plain files alike.
     con <- gzfile(path, "rb")
     raw_bytes <- tryCatch(readBin(con, what = "raw", n = 4000L), finally = close(con))
+
+    # SFM binary files (Sap Flow Tool .bin) start with a fixed token.
+    sfm_tokens <- list(as.raw(c(0xFF, 0xEF, 0xCD, 0xAB)), as.raw(c(0xFF, 0xAA, 0xFE, 0xCD)))
+    if (length(raw_bytes) >= 4L &&
+        any(vapply(sfm_tokens, function(tk) all(raw_bytes[1:4] == tk), logical(1)))) {
+      return(list(
+        kind = "pulses",
+        reason = "ICT SFM binary file (Sap Flow Tool .bin) of raw temperature traces.",
+        interval_s = NA_real_
+      ))
+    }
+
     raw_bytes <- raw_bytes[raw_bytes != as.raw(0L)]
     head_text <- rawToChar(raw_bytes)
 

@@ -7,6 +7,8 @@ test_that("logger velocities run through the pages that apply", {
     session$setInputs(demo_mode = TRUE, `site-load_example` = 1)
     session$setInputs(`heat_pulse-data_type` = "velocity", `heat_pulse-preset` = "auto",
                       `heat_pulse-load_example_velocity` = 1)
+    session$setInputs(`heat_pulse-deployment_table_rows_selected` = 1,
+                      `heat_pulse-use_deployment` = 1)
     hp <- heat_pulse()
     expect_identical(hp$kind, "velocity")
     expect_true(is.data.frame(hp$data))
@@ -53,6 +55,8 @@ test_that("logger velocities need no calculating, and k comes from the settings"
     session$setInputs(demo_mode = TRUE, `site-load_example` = 1)
     session$setInputs(`heat_pulse-data_type` = "velocity", `heat_pulse-preset` = "auto",
                       `heat_pulse-load_example_velocity` = 1)
+    session$setInputs(`heat_pulse-deployment_table_rows_selected` = 1,
+                      `heat_pulse-use_deployment` = 1)
     x <- project()
     expect_identical(x$capabilities$input_type, "velocity")
     expect_identical(output$`velocity-input_kind`, "velocity")
