@@ -166,7 +166,7 @@ analysis_methods <- function(x) {
   list(methods = sort(unique(v$method)), sensors = unique(v$sensor_position))
 }
 
-#' Methods offered for water use
+#' Methods offered for water use and on the Explore page
 #'
 #' The velocity methods, with sDMA first when [sapfluxr::apply_sdma()] has
 #' been applied: sap flux density then carries it as a method of its own.

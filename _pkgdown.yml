@@ -1,0 +1,15 @@
+url: ~
+
+template:
+  bootstrap: 5
+
+navbar:
+  structure:
+    left: [intro, articles, reference, news]
+    right: [search, github]
+
+articles:
+- title: Using the app
+  navbar: ~
+  contents:
+  - articles/app-guide

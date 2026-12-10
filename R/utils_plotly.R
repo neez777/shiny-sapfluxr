@@ -22,7 +22,8 @@ method_colours <- function(methods) {
     HRM = "#1B9E77",
     MHR = "#D95F02",
     Tmax_Coh = "#7570B3",
-    Tmax_Klu = "#E7298A"
+    Tmax_Klu = "#E7298A",
+    sDMA = "#000000"
   )
   fallback <- c("#66A61E", "#E6AB02", "#A6761D", "#666666")
 
@@ -285,8 +286,8 @@ velocity_plotly <- function(
 #' Build an interactive single heat-pulse temperature-rise plot
 #'
 #' Visualises downstream and upstream thermistor temperature rises for a single
-#' heat pulse, with optional shading for the pre-pulse baseline and HRM
-#' averaging windows and a marker on each thermistor's peak rise (the
+#' heat pulse, with optional shading for the pre-pulse baseline, the heat
+#' pulse itself and the HRM averaging window, and a marker on each thermistor's peak rise (the
 #' downstream peak used by MHR and Tmax, and the upstream peak used by MHR).
 #'
 #' @param df Data frame returned by `sapfluxr::plot_data(x, "pulse", ...)`,
@@ -295,7 +296,7 @@ velocity_plotly <- function(
 #'   sensor present, `"together"` for a single combined panel, or `"outer"` /
 #'   `"inner"` for that sensor alone.
 #' @param show Character vector of overlays to display; any subset of
-#'   `c("baseline", "hrm", "peaks", "peaks_sg")` ("peaks_sg": the
+#'   `c("baseline", "pulse", "hrm", "peaks", "peaks_sg")` ("peaks_sg": the
 #'   smoothed-trace peaks of the `_SG` methods).
 #' @param filename Character string for the PNG export filename.
 #' @return A plotly object.
@@ -304,7 +305,7 @@ velocity_plotly <- function(
 pulse_plotly <- function(
   df,
   layout = c("separate", "together", "outer", "inner"),
-  show = c("baseline", "hrm", "peaks"),
+  show = c("baseline", "pulse", "hrm", "peaks"),
   filename = "pulse"
 ) {
   layout <- match.arg(layout)
@@ -355,6 +356,7 @@ pulse_plotly <- function(
   win_specs <- list(
     baseline = list(win = "Pre-pulse baseline", label = "Baseline",
                     fill = "rgba(128,128,128,0.15)"),
+    pulse = list(win = "Heat pulse", label = "Pulse", fill = "rgba(227,26,28,0.15)"),
     hrm = list(win = "HRM", label = "HRM", fill = "rgba(31,120,180,0.15)")
   )
 

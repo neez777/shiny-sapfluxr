@@ -108,6 +108,16 @@ test_that("the velocity page starts at the settings and follows the chosen pulse
     session$setInputs(baseline = "mean_3s", run = 2)
     expect_identical(step_args(project(), "calc_velocity")$baseline, "mean_3s")
 
+    # The HRM options follow the settings too; only a change is passed.
+    expect_identical(settings()$hrm_timing, "pulse_end")
+    expect_identical(settings()$hrm_averaging, "ratio_of_means")
+    expect_null(step_args(project(), "calc_velocity")$hrm_averaging)
+    session$setInputs(hrm_timing = "pulse_start", hrm_averaging = "mean_of_ratios", run = 3)
+    expect_identical(step_args(project(), "calc_velocity")$hrm_timing, "pulse_start")
+    expect_identical(step_args(project(), "calc_velocity")$hrm_averaging, "mean_of_ratios")
+    session$setInputs(hrm_timing = "pulse_end", hrm_averaging = "ratio_of_means", run = 4)
+    expect_null(step_args(project(), "calc_velocity")$hrm_timing)
+
     # The picker lists every pulse by time; choosing one shows its trace with
     # the windows and peaks the calculation recorded.
     tab <- pulse_table()
@@ -116,7 +126,13 @@ test_that("the velocity page starts at the settings and follows the chosen pulse
     expect_identical(selected_pulse(), tab$pulse_id[40])
     df <- pulse_data()
     expect_identical(attr(df, "baseline_method"), "mean_3s")
-    expect_true(all(c("Pre-pulse baseline", "HRM") %in% attr(df, "windows")$window))
+    expect_true(all(c("Pre-pulse baseline", "Heat pulse", "HRM") %in% attr(df, "windows")$window))
+    # The heat pulse is shaded light red from 0 s for the pulse duration.
+    shapes <- plotly::plotly_build(pulse_plotly(df, "together", "pulse"))$x$layout$shapes
+    red <- Filter(function(sh) identical(sh$fillcolor, "rgba(227,26,28,0.15)"), shapes)
+    expect_length(red, 1)
+    pulse <- attr(df, "windows")[attr(df, "windows")$window == "Heat pulse", ]
+    expect_equal(c(red[[1]]$x0, red[[1]]$x1), c(0, pulse$end_s[[1]]))
     # One peak per thermistor: MHR and Tmax share the downstream peak, so
     # the legend has a downstream and an upstream peak and nothing per method.
     m <- attr(df, "markers")

@@ -288,6 +288,9 @@ mod_probe_ui <- function(id) {
 #' @param id Module id.
 #' @param device_probe Reactive returning a preset name identified from a logger
 #'   velocity file, or `NULL`.
+#' @param device_pulse_duration Reactive returning the heat pulse duration (s)
+#'   recorded by the logger file, or `NULL`. It replaces the preset's value, as
+#'   `sapflow()` does; a YAML file's own value is kept.
 #' @param wood_cfg Reactive returning the current wood configuration list (or
 #'   `NULL`), passed to the probe diagram.
 #' @return Reactive returning `list(cfg, name, preset, file, edited)` or `NULL`
@@ -296,6 +299,7 @@ mod_probe_ui <- function(id) {
 #' @noRd
 mod_probe_server <- function(id,
                              device_probe = shiny::reactive(NULL),
+                             device_pulse_duration = shiny::reactive(NULL),
                              wood_cfg = shiny::reactive(NULL)) {
   shiny::moduleServer(id, function(input, output, session) {
     fields <- probe_fields()
@@ -347,6 +351,16 @@ mod_probe_server <- function(id,
       )
     }
 
+    # The logger's heat pulse duration replaces a preset's, so the form starts
+    # at the value sapflow() will use and an edit keeps it.
+    with_logger_duration <- function(cfg) {
+      d <- device_pulse_duration()
+      if (is.null(cfg) || is.null(d)) return(cfg)
+      if (!is.list(cfg$probe)) cfg$probe <- list()
+      cfg$probe$heat_pulse_duration <- d
+      cfg
+    }
+
     base_cfg <- shiny::reactive({
       b <- base()
       if (is.null(b)) return(NULL)
@@ -358,9 +372,10 @@ mod_probe_server <- function(id,
         if (is.null(cfg)) return(NULL)
         if (!is.list(cfg$metadata)) cfg$metadata <- list()
         cfg$metadata$config_name <- "Probe entered by hand"
-        return(cfg)
+        return(with_logger_duration(cfg))
       }
-      read_yaml_safe(b$file, b$name)
+      cfg <- read_yaml_safe(b$file, b$name)
+      if (identical(settings_source(), "upload")) cfg else with_logger_duration(cfg)
     })
 
     fill_form <- function(cfg) {
@@ -378,6 +393,19 @@ mod_probe_server <- function(id,
     shiny::observeEvent(base_cfg(), fill_form(base_cfg()), ignoreNULL = FALSE)
 
     output$note <- shiny::renderUI({
+      d <- device_pulse_duration()
+      duration_note <- if (!is.null(d)) {
+        help_text(if (identical(settings_source(), "upload")) {
+          paste0("The logger file records a ", format(d), " s heat pulse; the YAML file's ",
+                 "value is used.")
+        } else {
+          paste0("Heat pulse duration ", format(d), " s, from the logger file.")
+        })
+      }
+      shiny::tagList(probe_source_note(), duration_note)
+    })
+
+    probe_source_note <- function() {
       if (identical(settings_source(), "device")) {
         b <- base()
         if (is.null(b)) {
@@ -389,7 +417,7 @@ mod_probe_server <- function(id,
         return(help_text(paste0("Using probe preset from the logger file: ", b$name, ".")))
       }
       NULL
-    })
+    }
 
     current <- shiny::reactive({
       b <- base()

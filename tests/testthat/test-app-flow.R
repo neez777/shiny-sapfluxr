@@ -28,6 +28,7 @@ test_that("the example analysis runs through every page", {
   final <- NULL
   site_used <- NULL
   settings_dir <- NULL
+  plot_lines <- NULL
   shiny::testServer(app_server, {
     session$setInputs(demo_mode = TRUE)
     session$setInputs(`site-load_example` = 1)
@@ -128,6 +129,74 @@ test_that("the example analysis runs through every page", {
       if (!identical(result, "ok")) problems <- c(problems, paste0(name, ": ", result))
     }
     expect_identical(problems, character())
+
+    # "Recreate in R" adds each plot's sapfluxr command to the script, with
+    # the time window and the parts hidden with Elements.
+    t0 <- min(project()$velocity$datetime)
+    shared_time_zoom(session)(format(t0 + c(0, 3 * 86400), "%Y-%m-%d %H:%M:%S"))
+    session$setInputs(`velocity-plot_elements` = c("title", "legend"),
+                      `velocity-recreate_velocity` = 1)
+    session$setInputs(`velocity-recreate_velocity` = 2)
+    session$setInputs(`velocity-pulse_elements` = c("title", "subtitle", "legend"),
+                      `velocity-recreate_pulse` = 1)
+    session$setInputs(`quality-plot_layout` = "outer",
+                      `quality-plot_elements` = c("title", "subtitle", "legend"),
+                      `quality-recreate_flags` = 1)
+    session$setInputs(`spacing-stages` = c("Raw", "Spacing corrected"),
+                      `spacing-corr_elements` = c("title", "subtitle", "legend"),
+                      `spacing-recreate_corr` = 1)
+    session$setInputs(`water_use-plot_level` = "density", `water_use-plot_layout` = "inner",
+                      `water_use-plot_elements` = c("title", "subtitle", "legend"),
+                      `water_use-recreate_plot` = 1)
+    session$setInputs(`water_use-plot_level` = "daily", `water_use-recreate_plot` = 2)
+    session$setInputs(`explore-elements` = character(0), `explore-recreate_velocity` = 1)
+    session$setInputs(`explore-figures-figure` = "diel", `explore-figures-source` = "tree",
+                      `explore-figures-methods` = "sDMA", `explore-figures-group` = "season",
+                      `explore-figures-recreate` = 1)
+    shared_time_zoom(session)(NULL)
+
+    commands <- plot_script_store(session)()
+    window <- paste(format(t0 + c(0, 3 * 86400), "%Y-%m-%d %H:%M"), collapse = " to ")
+    window_days <- paste(format(t0 + c(0, 3 * 86400), "%Y-%m-%d"), collapse = " to ")
+    # Pressing the same button twice adds its command once.
+    expect_identical(vapply(commands, `[[`, character(1), "label"), c(
+      paste0("Velocity, ", window, " (Velocity page)"), "Pulse trace 5 (Velocity page)",
+      paste0("Quality flags, ", window, " (Quality page)"),
+      paste0("Corrections, ", window, " (Spacing page)"),
+      paste0("Water use, density, ", window, " (Water use page)"),
+      paste0("Water use, daily, ", window_days, " (Water use page)"),
+      paste0("Velocity, vh_cm_hr, ", window, " (Explore page)"),
+      "Mean diel course (Explore page)"
+    ))
+    code <- vapply(commands, function(e) paste(e$code, collapse = "\n"), character(1))
+    expect_match(code[1], "show_flags = FALSE", fixed = TRUE)
+    expect_match(code[1], "ggplot2::labs(subtitle = NULL)", fixed = TRUE)
+    expect_match(code[1], "coord_cartesian(xlim = as.POSIXct(", fixed = TRUE)
+    expect_match(code[3], 'sensors = "outer"', fixed = TRUE)
+    expect_match(code[4], 'stages = c("Raw", "Spacing corrected")', fixed = TRUE)
+    expect_match(code[6], "xlim = as.Date(", fixed = TRUE)
+    expect_match(code[7], 'legend.position = "none"', fixed = TRUE)
+    expect_match(code[8], '^sapfluxr::plot_figure\\(\n  x,\n  figure = "diel",')
+    expect_match(code[8], 'group = "season"', fixed = TRUE)
+
+    # Each command draws its plot from the finished analysis.
+    for (i in seq_along(commands)) {
+      p <- eval(parse(text = commands[[i]]$code), list(x = project()))
+      expect_s3_class(p, "ggplot")
+      expect_no_error(ggplot2::ggplot_build(p))
+    }
+    xlim <- eval(parse(text = commands[[1]]$code), list(x = project()))$coordinates$limits$x
+    expect_equal(as.numeric(xlim), as.numeric(t0 + c(0, 3 * 86400)))
+
+    # The script ends with them, and removing one in the list drops it.
+    script <- strsplit(output$`export-script_text`, "\n")[[1]]
+    expect_true("# Plots ---------------------------------------------------------------" %in% script)
+    expect_identical(tail(script, 1), ")")
+    session$setInputs(`export-plots` = as.character(c(1:6, 8)))
+    kept <- vapply(plot_script_store(session)(), `[[`, character(1), "label")
+    expect_length(kept, 7L)
+    expect_false(any(grepl("vh_cm_hr", kept, fixed = TRUE)))
+    plot_lines <<- plot_script_lines(plot_script_store(session)())
   })
 
   expected_steps <- c("sapflow", "calc_velocity", "flag_quality", "fill_gaps", "find_zero_flow",
@@ -145,7 +214,7 @@ test_that("the example analysis runs through every page", {
   dir <- tempfile("script_")
   dir.create(dir)
   zipfile <- file.path(dir, "analysis.zip")
-  write_script_zip(final, zipfile, dir = settings_dir)
+  write_script_zip(final, zipfile, dir = settings_dir, plots = plot_lines)
   zip::unzip(zipfile, exdir = dir)
   script <- file.path(dir, "jarrah_1_analysis.R")
   expect_true(file.exists(script))
@@ -158,9 +227,18 @@ test_that("the example analysis runs through every page", {
     if (from_source) suppressMessages(pkgload::load_all(pkg, quiet = TRUE)) else library(sapfluxr)
     setwd(dir)
     env <- new.env()
-    suppressWarnings(suppressMessages(sys.source(script, envir = env)))
-    list(daily = sapfluxr::flux(env$x, "daily"), steps = sapfluxr::steps(env$x)$step)
+    # The plot commands at the end draw ggplots; build each to check them.
+    exprs <- parse(script)
+    plots <- list()
+    for (e in exprs) {
+      value <- suppressWarnings(suppressMessages(eval(e, env)))
+      if (inherits(value, "ggplot")) plots[[length(plots) + 1L]] <- value
+    }
+    for (p in plots) ggplot2::ggplot_build(p)
+    list(daily = sapfluxr::flux(env$x, "daily"), steps = sapfluxr::steps(env$x)$step,
+         n_plots = length(plots))
   }, args = list(script = script, dir = dir, pkg = sapfluxr_dir, from_source = from_source))
   expect_identical(rerun$steps, expected_steps)
+  expect_identical(rerun$n_plots, 7L)
   expect_equal(rerun$daily, sapfluxr::flux(final, "daily"))
 })

@@ -151,6 +151,7 @@ mod_figures_ui <- function(id) {
     shiny::plotOutput(ns("plot"), height = "560px"),
     shiny::div(
       style = "text-align: right; margin-top: 4px;",
+      plot_recreate_button(ns("recreate")),
       shiny::downloadButton(ns("download_png"), "PNG", class = "btn-sm"),
       shiny::downloadButton(ns("download_pdf"), "PDF", class = "btn-sm")
     ),
@@ -238,7 +239,8 @@ mod_figures_server <- function(id, project) {
                                   selected = intersect(shiny::isolate(input$dendrometers), ids))
     })
 
-    figure_plot <- shiny::reactive({
+    # The plot_figure() arguments after x, as chosen above the figure.
+    figure_args <- shiny::reactive({
       x <- project()
       shiny::validate(shiny::need(length(sources()) > 0L,
                                   "Calculate heat velocity first to see the figures."))
@@ -247,19 +249,15 @@ mod_figures_server <- function(id, project) {
       shiny::validate(shiny::need(length(input$methods) > 0L,
                                   "Select at least one method to show."))
       if (is_ring_figure()) {
-        args <- list(x = x, figure = input$figure, methods = input$methods)
+        args <- list(figure = input$figure, methods = input$methods)
         period <- input$period
         if (input$figure == "radial_profile" && length(period) == 2L &&
             !anyNA(period) && !identical(as.Date(period), record_days())) {
           args$dates <- as.Date(period)
         }
-        return(tryCatch(
-          do.call(sapfluxr::plot_figure, args),
-          error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
-        ))
+        return(args)
       }
-      args <- list(x = x, figure = input$figure, source = input$source,
-                   methods = input$methods)
+      args <- list(figure = input$figure, source = input$source, methods = input$methods)
       if (input$source != "tree" && length(input$sensors) > 0L) args$sensors <- input$sensors
       if (input$figure == "diel") args$group <- input$group %||% "month"
       if (input$figure == "hysteresis") {
@@ -269,10 +267,24 @@ mod_figures_server <- function(id, project) {
       if (input$figure == "dendro_flux" && length(input$dendrometers) > 0L) {
         args$dendrometers <- input$dendrometers
       }
+      args
+    })
+
+    figure_plot <- shiny::reactive({
+      args <- c(list(x = project()), figure_args())
       tryCatch(
         do.call(sapfluxr::plot_figure, args),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
+    })
+
+    shiny::observeEvent(input$recreate, {
+      if (is.null(recreate_data(session, figure_plot))) return()
+      args <- figure_args()
+      label <- names(figure_choices)[match(args$figure, figure_choices)]
+      if (length(label) != 1L || is.na(label)) label <- args$figure
+      add_plot_command(session, paste0(label, " (Explore page)"),
+                       plot_command("plot_figure", args))
     })
 
     output$plot <- shiny::renderPlot(figure_plot(), res = 96)

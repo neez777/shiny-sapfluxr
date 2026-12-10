@@ -82,6 +82,8 @@ app_ui <- function() {
       ),
       shinydashboard::menuItem("Explore", tabName = "explore", icon = shiny::icon("chart-line")),
       shinydashboard::menuItem("Script & export", tabName = "export", icon = shiny::icon("code")),
+      shinydashboard::menuItem("User guide", href = "www/guide.html", newtab = TRUE,
+                               icon = shiny::icon("book")),
       shiny::tags$li(shiny::actionLink("start_over", "Start over", icon = shiny::icon("redo")))
     ),
     shiny::div(
@@ -239,6 +241,10 @@ app_server <- function(input, output, session) {
     device_probe = shiny::reactive({
       hp <- heat_pulse()
       if (is.null(hp)) NULL else hp$device_probe
+    }),
+    device_pulse_duration = shiny::reactive({
+      hp <- heat_pulse()
+      if (is.null(hp)) NULL else hp$device_pulse_duration
     }),
     wood_cfg = shiny::reactive({
       w <- wood()

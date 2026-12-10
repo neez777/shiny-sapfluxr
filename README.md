@@ -23,6 +23,10 @@ An interactive interface to the [sapfluxr](https://github.com/neez777/sapfluxr) 
 
 Each processing page says whether its step has run, is ready, or can't run yet and why (for example, calibration is not needed when the data hold HRM only). Running a step again replaces its result and removes the results of later steps, so nothing downstream is ever stale.
 
+## User guide
+
+**User guide** in the app's sidebar opens a walkthrough of every page on the example data, with screenshots, explaining the choices on each page and why they are offered. The same guide is the `app-guide` article on the package website (`vignettes/articles/app-guide.Rmd`).
+
 ## Running the app
 
 The app needs R 4.4.0 or later and sapfluxr 1.0.0 or later.

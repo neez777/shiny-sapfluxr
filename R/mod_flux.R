@@ -50,7 +50,16 @@ mod_flux_ui <- function(id) {
         solidHeader = TRUE,
         shiny::radioButtons(
           ns("method"),
-          "Unmeasured inner sapwood",
+          label_help(
+            "Unmeasured inner sapwood",
+            paste(
+              "Each sensor measures the wood within about 0.5 cm of it, so sapwood deeper",
+              "than that has no measurement. Linear decay assumes velocity falls to zero",
+              "across it, as sap velocity usually declines with depth. Constant velocity",
+              "carries the deepest sensor's velocity to the heartwood, as Sap Flow Tool",
+              "does; use it to compare totals with Sap Flow Tool."
+            )
+          ),
           choices = c(
             "Linear decay to the heartwood" = "linear_decay",
             "Constant velocity" = "constant_velocity"
@@ -166,7 +175,7 @@ mod_flux_ui <- function(id) {
           elements = plot_elements_input(ns("plot_elements"))
         ),
         plotly::plotlyOutput(ns("plot"), height = "460px"),
-        plot_download(ns("download_plot")),
+        plot_download(ns("download_plot"), ns("recreate_plot")),
         help_text(
           "Drag to zoom and double-click to zoom out. The camera icon saves the plot",
           "as an image. Sensors applies to sap flux density, the only level kept",
@@ -363,6 +372,20 @@ mod_flux_server <- function(id, project, status) {
         utils::write.csv(d, file, row.names = FALSE)
       }
     )
+
+    shiny::observeEvent(input$recreate_plot, {
+      d <- recreate_data(session, plotted)
+      if (is.null(d) || nrow(d) == 0L) return()
+      level <- input$plot_level %||% "daily"
+      x_col <- switch(level, daily = , cumulative = "date", hourly = "hour", "datetime")
+      add_plot_command(session, paste0("Water use, ", level, " (Water use page)"), plot_command(
+        "plot_flux",
+        list(level = level, methods = input$plot_methods,
+             sensors = if (identical(level, "density")) layout_sensors(input$plot_layout)),
+        elements = input$plot_elements,
+        window = plot_window_code(session, d[[x_col]])
+      ))
+    })
 
     time_zoom <- follow_time_zoom(session, session$ns("plot"))
     output$plot <- plotly::renderPlotly({

@@ -112,16 +112,19 @@ combine_series <- function(parts) {
 #'
 #' @param x A `sapflow` object.
 #' @param dir The session folder.
+#' @param plots Lines of the Plots section (`plot_script_lines()`), added at
+#'   the end.
 #' @return Character vector of script lines.
 #' @keywords internal
 #' @noRd
-app_script <- function(x, dir = session_dir()) {
+app_script <- function(x, dir = session_dir(), plots = character(0)) {
   lines <- unclass(sapfluxr::write_script(x))
   lines <- gsub(paste0(dir, "/"), "", lines, fixed = TRUE)
   c(lines[1:2],
     "# Exported from the sapfluxr app. Put the data files and any YAML files",
     "# from the download in the working directory before running it.",
-    lines[-(1:2)])
+    lines[-(1:2)],
+    plots)
 }
 
 #' Settings files the script refers to
@@ -142,16 +145,17 @@ script_settings_files <- function(x, dir = session_dir()) {
 #' @param x A `sapflow` object.
 #' @param zipfile Output path.
 #' @param dir The session folder.
+#' @param plots Lines of the Plots section, added to the script.
 #' @return `zipfile`, invisibly.
 #' @keywords internal
 #' @noRd
-write_script_zip <- function(x, zipfile, dir = session_dir()) {
+write_script_zip <- function(x, zipfile, dir = session_dir(), plots = character(0)) {
   staging <- tempfile("sapfluxr_script_")
   dir.create(staging)
   on.exit(unlink(staging, recursive = TRUE), add = TRUE)
 
   script_name <- paste0(make_file_stem(x$tree$tree_id), "_analysis.R")
-  writeLines(app_script(x, dir), file.path(staging, script_name))
+  writeLines(app_script(x, dir, plots), file.path(staging, script_name))
   settings <- script_settings_files(x, dir)
   if (length(settings) > 0) file.copy(settings, staging)
 

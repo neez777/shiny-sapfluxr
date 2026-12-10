@@ -111,15 +111,18 @@ plot_controls <- function(elements, sensors = NULL, left = NULL) {
   )
 }
 
-#' Data download button under a plot, at the right
+#' Data download and "Recreate in R" buttons under a plot, at the right
 #'
-#' @param id Output id (namespaced).
-#' @return A right-aligned download button.
+#' @param id Output id of the data download (namespaced).
+#' @param recreate Optional input id (namespaced) of a "Recreate in R" button,
+#'   which adds the plot's sapfluxr command to the script.
+#' @return A right-aligned row of buttons.
 #' @keywords internal
 #' @noRd
-plot_download <- function(id) {
+plot_download <- function(id, recreate = NULL) {
   shiny::div(
     style = "text-align: right; margin-top: 4px;",
+    if (!is.null(recreate)) plot_recreate_button(recreate),
     shiny::downloadButton(id, "Data (CSV)", class = "btn-sm")
   )
 }

@@ -24,8 +24,8 @@ mod_velocity_ui <- function(id) {
             ns("methods"),
             label_help("Methods", paste(
               "HRM: heat ratio method, from the ratio of the downstream and upstream",
-              "temperature rises averaged over 60 to 100 s after the pulse; best at low",
-              "and reverse flow. MHR: maximum heat ratio, from the ratio of the two peak",
+              "temperature rises over a 40 s window (60 to 100 s after the pulse); best",
+              "at low and reverse flow. MHR: maximum heat ratio, from the ratio of the two peak",
               "rises; extends the range above HRM. Tmax (Cohen) and Tmax (Kluitenberg):",
               "from the time the downstream rise peaks; suited to high flow, with no",
               "solution at low flow. Calibration and sDMA need a second method."
@@ -51,6 +51,39 @@ mod_velocity_ui <- function(id) {
               "Mean of the 30 s before the pulse" = "mean_30s",
               "Mean of the 3 s before the pulse" = "mean_3s",
               "Line fitted to the 30 s before the pulse" = "slope_intercept"
+            )
+          ),
+          shiny::conditionalPanel(
+            condition = "input.methods && input.methods.indexOf('HRM') > -1",
+            ns = ns,
+            setting_select(
+              ns("hrm_timing"), "HRM window timing",
+              paste(
+                "Where the 60 to 100 s HRM window is counted from. ICT International",
+                "loggers and Sap Flow Tool count from the end of the heat pulse, so",
+                "the window starts the pulse duration later. Burgess et al. (2001)",
+                "describe it as after the release of the pulse; counting from its",
+                "start uses the window as written."
+              ),
+              choices = c(
+                "From the end of the heat pulse" = "pulse_end",
+                "From the start of the heat pulse" = "pulse_start"
+              )
+            ),
+            setting_select(
+              ns("hrm_averaging"), "HRM averaging",
+              paste(
+                "How the window is averaged. ICT International and Sap Flow Tool",
+                "average the downstream and upstream rises over the window and take",
+                "one ratio, which is steadier when the upstream rise is small.",
+                "Burgess et al. (2001) take the ratio at each sample and average the",
+                "ratios. The two can differ by a few per cent, in either direction,",
+                "depending on how the ratio changes across the window."
+              ),
+              choices = c(
+                "Ratio of the mean rises" = "ratio_of_means",
+                "Mean of the ratios" = "mean_of_ratios"
+              )
             )
           ),
           shiny::radioButtons(
@@ -166,7 +199,7 @@ mod_velocity_ui <- function(id) {
           elements = plot_elements_input(ns("plot_elements"))
         ),
         plotly::plotlyOutput(ns("velocity_plot"), height = "460px"),
-        plot_download(ns("download_velocity")),
+        plot_download(ns("download_velocity"), ns("recreate_velocity")),
         help_text(
           "Drag to zoom and double-click to zoom out. The camera icon saves the plot",
           "as an image. Click a point to show that pulse's trace below."
@@ -210,7 +243,8 @@ mod_velocity_ui <- function(id) {
               ns("pulse_show"),
               label_help("Show", paste(
                 "Pre-pulse baseline: the period the temperature rise is measured",
-                "from. HRM window: the period HRM averages the temperature ratio",
+                "from. Heat pulse: when the heater is on, from 0 s for the pulse",
+                "duration. HRM window: the period HRM averages the temperature ratio",
                 "over. Peaks: the largest rise on each thermistor. MHR and Tmax",
                 "both use the downstream peak, and MHR also uses the upstream",
                 "peak. Peaks (SG), offered when the velocities were calculated with",
@@ -219,14 +253,14 @@ mod_velocity_ui <- function(id) {
                 "and peaks appear once the velocities are calculated."
               )),
               choices = pulse_show_choices(FALSE),
-              selected = c("baseline", "hrm", "peaks"),
+              selected = c("baseline", "pulse", "hrm", "peaks"),
               inline = TRUE
             ),
             sensors = plot_sensors_input(ns("pulse_layout"), selected = "separate"),
             elements = plot_elements_input(ns("pulse_elements"))
           ),
           plotly::plotlyOutput(ns("pulse_plot"), height = "460px"),
-          plot_download(ns("download_pulse"))
+          plot_download(ns("download_pulse"), ns("recreate_pulse"))
         ),
         shiny::conditionalPanel(
           condition = "output.has_pulses != 'yes'",
@@ -367,7 +401,8 @@ mod_velocity_server <- function(id, project, status) {
     settings <- follow_settings(
       session, project,
       numeric = c(sg_window = "smoothing.sg_window_s", sg_order = "smoothing.sg_order"),
-      select = c(baseline = "baseline.method"),
+      select = c(baseline = "baseline.method", hrm_timing = "hrm.timing",
+                 hrm_averaging = "hrm.averaging"),
       radio = c(smoothing = "smoothing.method")
     )
 
@@ -425,6 +460,9 @@ mod_velocity_server <- function(id, project, status) {
       args <- list(
         methods = methods,
         baseline = setting_arg(input$baseline, s$baseline),
+        hrm_averaging = if ("HRM" %in% methods)
+          setting_arg(input$hrm_averaging, s$hrm_averaging),
+        hrm_timing = if ("HRM" %in% methods) setting_arg(input$hrm_timing, s$hrm_timing),
         smoothing = setting_arg(input$smoothing, s$smoothing),
         sg_window = if (is_sg) setting_arg(input$sg_window, s$sg_window),
         sg_order = if (is_sg) setting_arg(input$sg_order, s$sg_order),
@@ -479,6 +517,18 @@ mod_velocity_server <- function(id, project, status) {
         utils::write.csv(d, file, row.names = FALSE)
       }
     )
+
+    shiny::observeEvent(input$recreate_velocity, {
+      d <- recreate_data(session, plotted)
+      if (is.null(d)) return()
+      add_plot_command(session, "Velocity (Velocity page)", plot_command(
+        "plot_velocity",
+        list(column = "vh_raw_cm_hr", methods = input$plot_methods,
+             sensors = layout_sensors(input$plot_layout), show_flags = FALSE),
+        elements = input$plot_elements,
+        window = plot_window_code(session, d$datetime)
+      ))
+    })
 
     # The pulse shown in the trace ---------------------------------------------
     pulse_table <- shiny::reactive({
@@ -587,6 +637,14 @@ mod_velocity_server <- function(id, project, status) {
         utils::write.csv(out, file, row.names = FALSE)
       }
     )
+
+    shiny::observeEvent(input$recreate_pulse, {
+      df <- recreate_data(session, pulse_data)
+      if (is.null(df)) return()
+      add_plot_command(session, paste("Pulse trace", attr(df, "pulse_id"), "(Velocity page)"),
+                       plot_command("plot_pulse", list(pulse_id = attr(df, "pulse_id")),
+                                    elements = input$pulse_elements))
+    })
 
     output$summary_table <- DT::renderDT({
       x <- project()
@@ -736,6 +794,7 @@ logger_ratio_methods <- function(x) {
 #' @keywords internal
 #' @noRd
 pulse_show_choices <- function(has_sg) {
-  c("Pre-pulse baseline" = "baseline", "HRM window" = "hrm", "Peaks" = "peaks",
+  c("Pre-pulse baseline" = "baseline", "Heat pulse" = "pulse", "HRM window" = "hrm",
+    "Peaks" = "peaks",
     if (has_sg) c("Peaks (SG)" = "peaks_sg"))
 }

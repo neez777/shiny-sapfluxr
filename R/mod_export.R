@@ -111,6 +111,23 @@ mod_export_ui <- function(id) {
         help_text(
           "This script repeats the analysis from your data files. It is written from the analysis history, so it always matches what was run."
         ),
+        shiny::selectizeInput(
+          ns("plots"),
+          label_help("Plots", paste(
+            "Press Recreate in R under a plot to add the sapfluxr command that draws",
+            "it to the end of the script. Remove a plot with its x. The commands draw",
+            "the plots from the finished analysis as ggplot2 plots, with the",
+            "methods, sensors, stages, time window and elements chosen when the",
+            "button was pressed. The ggplot2 version is static: zoom it with the",
+            "time window, and save it with ggplot2::ggsave()."
+          )),
+          choices = NULL, multiple = TRUE, width = "100%",
+          options = list(
+            plugins = list("remove_button"),
+            placeholder = "None yet: press Recreate in R under a plot",
+            create = FALSE
+          )
+        ),
         shiny::downloadButton(
           ns("download_script"),
           "Download script and settings (.zip)"
@@ -151,12 +168,30 @@ mod_export_server <- function(id, project, status) {
       app_table(st)
     })
 
+    # Plot commands added with "Recreate in R": one item each, removed with
+    # its x.
+    plot_store <- plot_script_store(session)
+    shiny::observe({
+      commands <- plot_store()
+      ids <- vapply(commands, function(e) as.character(e$id), character(1))
+      labels <- vapply(commands, function(e) e$label, character(1))
+      shiny::updateSelectizeInput(session, "plots", choices = stats::setNames(ids, labels),
+                                  selected = ids)
+    })
+    shiny::observeEvent(input$plots, {
+      commands <- plot_store()
+      ids <- vapply(commands, function(e) as.character(e$id), character(1))
+      keep <- ids %in% (input$plots %||% character(0))
+      if (!all(keep)) plot_store(commands[keep])
+    }, ignoreNULL = FALSE, ignoreInit = TRUE)
+    plot_lines <- shiny::reactive(plot_script_lines(plot_store()))
+
     output$script_text <- shiny::renderText({
       x <- project()
       shiny::validate(
         shiny::need(!is.null(x), "Load the heat pulse data and choose the probe first.")
       )
-      paste(app_script(x), collapse = "\n")
+      paste(app_script(x, plots = plot_lines()), collapse = "\n")
     })
 
     output$table_info <- shiny::renderUI({
@@ -182,7 +217,7 @@ mod_export_server <- function(id, project, status) {
       content = function(file) {
         x <- project()
         shiny::req(x)
-        write_script_zip(x, file)
+        write_script_zip(x, file, plots = plot_lines())
       }
     )
 

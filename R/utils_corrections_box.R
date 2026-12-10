@@ -26,7 +26,7 @@ corrections_box_ui <- function(ns, help = NULL, collapsed = FALSE) {
       elements = plot_elements_input(ns("corr_elements"))
     ),
     plotly::plotlyOutput(ns("plot"), height = "500px"),
-    plot_download(ns("download_corr")),
+    plot_download(ns("download_corr"), ns("recreate_corr")),
     help_text(
       "Drag to zoom and double-click to zoom out. The camera icon saves the plot",
       "as an image.", help
@@ -45,7 +45,8 @@ corrections_box_ui <- function(ns, help = NULL, collapsed = FALSE) {
 #' @param subtitle Subtitle text.
 #' @param marks Optional reactive returning times to mark (dotted lines).
 #' @param filename Base name for the PNG and CSV downloads.
-#' @return Nothing; fills `output$plot` and `output$download_corr`.
+#' @return Nothing; fills `output$plot` and `output$download_corr`, and adds
+#'   the plot's command to the script when `input$recreate_corr` is pressed.
 #' @keywords internal
 #' @noRd
 corrections_box_server <- function(input, output, session, project, column, focus,
@@ -106,5 +107,16 @@ corrections_box_server <- function(input, output, session, project, column, focu
       utils::write.csv(out, file, row.names = FALSE)
     }
   )
+  shiny::observeEvent(input$recreate_corr, {
+    d <- recreate_data(session, data)
+    if (is.null(d)) return()
+    page <- sub(" corrected$", "", focus)
+    add_plot_command(session, paste0("Corrections (", page, " page)"), plot_command(
+      "plot_corrections",
+      list(sensors = layout_sensors(input$corr_layout), stages = input$stages),
+      elements = input$corr_elements,
+      window = plot_window_code(session, d$datetime)
+    ))
+  })
   invisible(NULL)
 }

@@ -5,6 +5,16 @@ tagged `legacy-app-0.6.0`.
 
 * The app is now an R package (`shinysapfluxr::run_app()`); `app.R` still runs
   it from its folder.
+* A user guide with screenshots ("User guide" in the sidebar, and the
+  `app-guide` article on the package website) walks through every page on the
+  example data and explains why each choice is offered. `tools/guide_screenshots.R`
+  regenerates the screenshots and `tools/build_guide.R` rebuilds the copy in the
+  app.
+* "Recreate in R", next to "Data (CSV)" under each plot and next to PNG and
+  PDF under the Explore figures, adds the sapfluxr command that draws the plot
+  (as a ggplot2 plot, with the methods, sensors, stages, time window and
+  elements chosen) to a Plots section at the end of the script. Plots are
+  listed on the Script & export page, where each can be removed.
 * One analysis object. The app holds a single sapfluxr `sapflow` object, and
   every page changes it through the matching sapfluxr step. Nothing is
   calculated in the app itself.

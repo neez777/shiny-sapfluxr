@@ -111,6 +111,11 @@ test_that("the corrections plot shows each stage once, with the page's step in f
   shiny::testServer(mod_explore_server, args = list(project = project), {
     session$flushReact()
     expect_identical(water_offered(), c("sDMA", "HRM", "MHR"))
+    # sDMA is a velocity method here too, drawn from its own rows.
+    session$setInputs(column = "vh_cm_hr", methods = c("sDMA", "HRM"), sensors = "outer",
+                      elements = "title")
+    expect_setequal(unique(plotted()$method), c("sDMA", "HRM"))
+    expect_match(output$plot, "sDMA")
     session$setInputs(water_methods = c("sDMA", "HRM"), water_elements = c("title", "legend"))
     expect_match(output$water_plot, "Cumulative sap flow")
     expect_match(output$water_plot, "Days with no total", fixed = TRUE)

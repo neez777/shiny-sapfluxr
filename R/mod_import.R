@@ -702,7 +702,9 @@ mod_import_ui <- function(id, kind) {
 #' @return Reactive: `NULL` until data are read, else a list with `kind`
 #'   (`"pulses"`, `"velocity"`, `"weather"` or `"series"`), `data` (the table
 #'   after drift and clock corrections, with its recorded call) and
-#'   `device_probe` (probe preset named by a logger velocity file, or `NULL`).
+#'   `device_probe` (probe preset named by a logger velocity file, or `NULL`)
+#'   and `device_pulse_duration` (heat pulse duration in s recorded by the
+#'   logger file, or `NULL`).
 #' @keywords internal
 #' @noRd
 mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
@@ -1274,10 +1276,27 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
         data = d,
         device_probe = if (identical(source_kind(), "velocity")) {
           attr(deployed(), "sapfluxr_device")$probe
-        }
+        },
+        device_pulse_duration = logger_pulse_duration(
+          if (identical(source_kind(), "velocity")) deployed() else raw()
+        )
       )
     })
   })
+}
+
+#' Heat pulse duration recorded by a logger file
+#'
+#' @param d Heat pulse data from `read_heat_pulse()`, or imported velocities.
+#' @return The duration in seconds, or `NULL` when the file does not record
+#'   one.
+#' @keywords internal
+#' @noRd
+logger_pulse_duration <- function(d) {
+  if (is.null(d)) return(NULL)
+  dev <- if (is.data.frame(d)) attr(d, "sapfluxr_device") else d$metadata$device
+  v <- dev$heat_pulse_duration
+  if (is.numeric(v) && length(v) == 1L && is.finite(v) && v > 0) v else NULL
 }
 
 #' Text summary of an imported source

@@ -223,3 +223,24 @@ test_that("other sources are drawn on right-hand axes with their zeros aligned",
   b0 <- plotly::plotly_build(zero_flow_plotly(series))
   expect_null(b0$x$layout$yaxis$fixedrange)
 })
+
+test_that("the probe page starts at the logger file's heat pulse duration", {
+  duration <- shiny::reactiveVal(3.35)
+  shiny::testServer(mod_probe_server, args = list(device_pulse_duration = duration), {
+    session$setInputs(source = "preset", preset = "symmetrical")
+    cfg <- base_cfg()
+    expect_equal(cfg$probe$heat_pulse_duration, 3.35)
+    # The form shows it, and leaving it there is not an edit, so the preset
+    # is passed by name and sapflow() takes the duration from the file.
+    vals <- settings_form_values(cfg, probe_fields())
+    do.call(session$setInputs, vals)
+    expect_false(isTRUE(current()$edited))
+    expect_identical(current()$preset, "symmetrical")
+    expect_match(paste(as.character(output$note$html), collapse = " "), "3.35 s, from the logger file")
+
+    # Without a duration from the file, the preset's own value stays.
+    duration(NULL)
+    session$flushReact()
+    expect_equal(base_cfg()$probe$heat_pulse_duration, 2)
+  })
+})

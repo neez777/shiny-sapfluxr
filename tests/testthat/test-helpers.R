@@ -145,3 +145,57 @@ test_that("small formatting helpers", {
   expect_identical(file_header(example_file_path("Sample_Implexx_TOA5.dat"))[1], "TIMESTAMP")
   expect_true(length(file_header(example_file_path("Sample_Meteorological_Data.txt"))) > 2)
 })
+
+test_that("plot commands are written as sapfluxr calls", {
+  expect_identical(r_literal(c("HRM", "MHR")), 'c("HRM", "MHR")')
+  expect_identical(r_literal(5L), "5L")
+  expect_identical(r_literal(as.Date(c("2024-10-01", "2024-10-03"))),
+                   'as.Date(c("2024-10-01", "2024-10-03"))')
+
+  expect_identical(format_plot_call("f", list(a = 1, b = NULL)), "f(x, a = 1)")
+  long <- format_plot_call("sapfluxr::plot_velocity",
+                           list(column = "vh_raw_cm_hr", methods = c("HRM", "MHR", "Tmax_Coh"),
+                                show_flags = FALSE))
+  expect_identical(long, c("sapfluxr::plot_velocity(", "  x,", '  column = "vh_raw_cm_hr",',
+                           '  methods = c("HRM", "MHR", "Tmax_Coh"),', "  show_flags = FALSE",
+                           ")"))
+
+  # Every element shown and no window: the call alone.
+  expect_identical(plot_command("plot_pulse", list(pulse_id = 5L),
+                                elements = c("title", "subtitle", "legend")),
+                   "sapfluxr::plot_pulse(x, pulse_id = 5L)")
+  # A plot without an Elements control keeps its parts.
+  expect_identical(plot_command("plot_figure", list(figure = "diel")),
+                   'sapfluxr::plot_figure(x, figure = "diel")')
+  expect_identical(
+    as.character(plot_command("plot_flux", list(level = "daily"), elements = NULL,
+                 window = time_window_code(c("2024-10-01 06:00", "2024-10-03"), "date"))),
+    c('sapfluxr::plot_flux(x, level = "daily") +',
+      '  ggplot2::coord_cartesian(xlim = as.Date(c("2024-10-01", "2024-10-03"))) +',
+      "  ggplot2::labs(title = NULL, subtitle = NULL) +",
+      '  ggplot2::theme(legend.position = "none")')
+  )
+
+  w <- time_window_code(c("2024-10-01", "2024-10-02 12:30:15"), tz = "Etc/GMT-8")
+  expect_identical(as.character(w), paste0('as.POSIXct(c("2024-10-01 00:00:00", ',
+                                           '"2024-10-02 12:30:15"), tz = "Etc/GMT-8")'))
+  expect_identical(attr(w, "label"), "2024-10-01 00:00 to 2024-10-02 12:30")
+  # On the minute: no seconds, and a long window line is wrapped.
+  w <- time_window_code(c("2024-10-01 06:00:00", "2024-10-03"), tz = "Australia/Perth")
+  cmd <- plot_command("plot_corrections", list(), elements = NA, window = w)
+  expect_identical(as.character(cmd), c(
+    "sapfluxr::plot_corrections(x) +",
+    "  ggplot2::coord_cartesian(xlim = as.POSIXct(",
+    '    c("2024-10-01 06:00", "2024-10-03 00:00"), tz = "Australia/Perth"',
+    "  ))"
+  ))
+  expect_identical(attr(cmd, "window"), "2024-10-01 06:00 to 2024-10-03 00:00")
+  expect_null(time_window_code(NULL))
+  expect_null(time_window_code(c("2024-10-01", "not a time")))
+  expect_null(layout_sensors("together"))
+  expect_identical(layout_sensors("inner"), "inner")
+
+  expect_identical(plot_script_lines(list()), character(0))
+  lines <- plot_script_lines(list(list(id = 1L, label = "Velocity", code = "plot_velocity(x)")))
+  expect_identical(tail(lines, 3), c("", "# Velocity", "plot_velocity(x)"))
+})

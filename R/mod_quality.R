@@ -129,7 +129,7 @@ mod_quality_ui <- function(id) {
           elements = plot_elements_input(ns("plot_elements"))
         ),
         plotly::plotlyOutput(ns("flags_plot"), height = "460px"),
-        plot_download(ns("download_flags")),
+        plot_download(ns("download_flags"), ns("recreate_flags")),
         help_text(
           "Drag to zoom and double-click to zoom out. Hover over a marked reading to",
           "see why it was flagged."
@@ -289,6 +289,18 @@ mod_quality_server <- function(id, project, status) {
         utils::write.csv(d, file, row.names = FALSE)
       }
     )
+
+    shiny::observeEvent(input$recreate_flags, {
+      d <- recreate_data(session, plotted)
+      if (is.null(d)) return()
+      add_plot_command(session, "Quality flags (Quality page)", plot_command(
+        "plot_velocity",
+        list(column = "vh_raw_cm_hr", methods = input$plot_methods,
+             sensors = layout_sensors(input$plot_layout)),
+        elements = input$plot_elements,
+        window = plot_window_code(session, d$datetime)
+      ))
+    })
 
     output$flags_table <- DT::renderDT({
       x <- project()

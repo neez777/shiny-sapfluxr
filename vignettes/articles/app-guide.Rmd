@@ -1,0 +1,350 @@
+---
+title: "Using the sapfluxr app"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(echo = FALSE, out.width = "100%")
+shot <- function(name) knitr::include_graphics(file.path("guide", paste0(name, ".png")))
+```
+
+The app is a point-and-click front end to the sapfluxr R package. Every number
+it shows is calculated by sapfluxr, and everything you do is recorded, so the
+analysis can be exported as an R script that repeats it exactly.
+
+This guide walks through the app on the example data that comes with
+sapfluxr. For each page it explains the choices you can make and **why they
+are offered**. Where a choice deserves more detail, the guide points to the
+sapfluxr article that covers it; in R, open one with
+`vignette("velocity-methods", package = "sapfluxr")`.
+
+## Why the app offers choices
+
+Heat pulse sap flow has been measured for decades. Over that time, papers,
+loggers and software have settled on slightly different ways of doing the same
+calculation, and some steps need an assumption that suits one tree but not
+another. sapfluxr does not hide these differences. Where they matter, it
+offers each established option, starts from a sensible default, and writes the
+option you chose into the exported script. So:
+
+- you can match results from another program, such as ICT International's
+  Sap Flow Tool, or a published method;
+- you can test how much a choice matters for your data;
+- a reader of your methods can see exactly what was done.
+
+Each choice has a question-mark icon next to its label. Hold the pointer over
+it, or tab to it, to read what the choice does.
+
+```{r, out.width = "60%"}
+shot("velocity-help")
+```
+
+## Getting started
+
+Start the app from R:
+
+```r
+shinysapfluxr::run_app(launch.browser = TRUE)
+```
+
+The pages are listed down the left-hand side in the order they are usually
+used: **Data input**, then **Setup**, then **Processing**, then the
+results. Each processing page gets a tick when its step has run.
+
+To try the app without your own data, tick **Demo mode (example data)** at
+the top right. The header turns amber and each data page shows a button that
+loads the example data. The example data are synthetic: they behave like a
+real tree but were generated for testing.
+
+## Data input
+
+### Site
+
+The site's location sets the time zone. Loggers often keep a clock that does
+not change with daylight saving, so sapfluxr works in the site's *standard*
+time all year round. Without a location, data keep the time labels they were
+read with and the clock checks are unavailable.
+
+A tree configuration file (YAML) can fill in the location here and the tree
+measurements on the **Wood and tree** page in one go. In demo mode, **Load the
+example tree** does this.
+
+```{r}
+shot("site")
+```
+
+### Heat pulse data
+
+Load the logger file. sapfluxr reads ICT International SFM1 files (JSON text
+and binary `.bin` files) and several other formats, and recognises raw
+temperature traces or velocities the logger has already calculated. Raw traces
+give access to every velocity method; logger velocities skip the velocity
+step.
+
+The page then checks the logger's clock against the site's sunrise and sunset,
+and can correct clock drift. A file that holds more than one deployment lists
+them, so you can pick one.
+
+```{r}
+shot("heat-pulse")
+```
+
+### Weather, dendrometer and soil moisture
+
+These are optional. Weather (for vapour pressure deficit), stem radius and soil
+moisture records help find nights when sap flow is zero (see **Zero flow**
+below). Each gets its own clock check.
+
+### Trim days
+
+Shows which days every source has data, and trims the analysis to a period
+they share, optionally keeping only complete days. Daily water use is only
+meaningful for whole days.
+
+## Setup
+
+### Probe
+
+The probe settings give the distance from the heater to each temperature
+needle, the needle depths and the heat pulse duration.
+
+- **Choose the preset that matches the installed probe.** The
+  `symmetrical` preset has needles 0.5 cm from the heater and
+  `symmetrical_6mm` has them 0.6 cm away. Velocities scale with this
+  distance: needles at 0.6 cm analysed as 0.5 cm give every velocity 1.2 times
+  too high, and the wound correction then uses the coefficients for the wrong
+  spacing.
+- **Heat pulse duration.** Newer SFM1 binary files record it, and the app fills
+  it in from the file. Older files do not, so check it against the logger's
+  settings. It matters for the HRM window timing and the Tmax methods.
+
+The diagrams show the probe in the stem, so you can check that the needles sit
+in the sapwood.
+
+```{r}
+shot("probe")
+```
+
+### Wood and tree
+
+The wood's thermal and density properties convert heat velocity to sap
+velocity, and the stem dimensions (diameter, bark, sapwood depth) set the
+sapwood area for whole-tree water use. They can come from the tree YAML on the
+Site page, a preset, a file of your own, or be typed in.
+
+```{r}
+shot("wood")
+```
+
+## Processing
+
+### Velocity
+
+Calculates the heat pulse velocity from the temperature traces by one or more
+methods:
+
+| Method | Best for |
+|---|---|
+| HRM (heat ratio method) | low and reverse flow, up to about 10 to 15 cm/hr |
+| MHR (maximum heat ratio) | moderate to high flow |
+| Tmax (Cohen; Kluitenberg and Ham) | high flow |
+
+Calculating more than one lets the **Calibration** and **sDMA** pages combine
+them later.
+
+**Pre-pulse baseline.** Each temperature rise is measured from the needle's
+temperature just before the pulse. The mean of the 30 s before the pulse
+averages out noise and is the usual choice. The mean of the last 3 s follows a
+temperature that is drifting, and a line fitted to the 30 s corrects a steady
+drift.
+
+**HRM window timing and averaging.** HRM was published by Burgess et al.
+(2001) and later built into ICT International's loggers and Sap Flow Tool,
+which differ from the paper in two details:
+
+- *Timing*: ICT counts the 60 to 100 s window from the **end** of the heat
+  pulse; the paper's wording counts from its **start**.
+- *Averaging*: ICT averages the downstream and upstream temperature rises over
+  the window and then takes one ratio (**ratio of the mean rises**); the paper
+  takes the ratio at each reading and averages those (**mean of the ratios**).
+
+The defaults follow ICT, so the app reproduces Sap Flow Tool's velocities.
+Averaging the rises first is steadier when the upstream rise is small, because
+a few noisy readings cannot dominate. The two averages differ by a few per
+cent, in either direction depending on how the ratio changes across the
+window, and the two timing choices shift velocity the other way. Choose both
+Burgess options to reproduce software or spreadsheets that follow the paper as
+written. The sapfluxr article *Velocity methods* explains the difference in
+full.
+
+**Smoothing.** Savitzky-Golay smoothing helps the peak-based methods (MHR and
+Tmax) on noisy records, by fitting a curve through the readings so the peak
+can fall between samples. The smoothed methods are added alongside the
+unsmoothed ones so the two can be compared. HRM already averages over 40 s
+and is not smoothed.
+
+```{r}
+shot("velocity-settings")
+```
+
+The velocity plot shows every method and sensor. Click a point to see that
+pulse's temperature trace below it. The trace marks the pre-pulse baseline
+(grey), the heat pulse itself (red) and the HRM window (blue).
+
+```{r}
+shot("velocity-plot")
+shot("velocity-pulse")
+```
+
+### Quality
+
+Flags velocities that are impossible (ERROR) or doubtful (SUSPECT): values
+beyond a believable limit, outliers from a moving window, sudden steps, and
+sensors that disagree with each other. Flags are added, not acted on, so you
+can see what was flagged before anything is removed. **Gap filling** then
+fills short gaps, up to the longest gap you allow, and leaves longer ones
+empty.
+
+```{r}
+shot("quality")
+```
+
+### Zero flow
+
+At zero sap flow, a perfectly installed probe would read zero. In practice the
+needles are never exactly where they should be, so the velocity at zero flow
+is offset. This page finds times when flow is truly zero, so that offset can
+be measured and removed on the next page. The approaches suit different
+records:
+
+- **Stable nights**: nights when every chosen source agrees there is no flow
+  (low steady sap flow, no evaporative demand, a stem on its overnight plateau,
+  wet soil). The more sources you have, the more trustworthy the nights.
+- **Changepoints**: dates where the night-time minimum shifts, which mark where
+  the probe moved.
+- **Dates I choose**: zero-flow days you already know, from field notes or
+  rain.
+- **Cut stem**: the offset after the stem was cut below the sensor at the end of
+  the deployment.
+
+```{r}
+shot("zero-flow")
+```
+
+### Spacing correction
+
+Removes the zero-flow offset. The offset can be held constant between breaks
+(segments) or allowed to change between zero-flow anchors (gradient). The
+Burgess correction rescales the whole velocity range, as Burgess et al. (2001)
+derived for a needle that is out of place; the linear correction simply
+subtracts the offset.
+
+```{r}
+shot("spacing")
+```
+
+### Wound correction
+
+Drilling kills the wood around the needles, which slows the heat. The wound
+correction scales velocities up using the Burgess et al. (2001) coefficients
+for the probe spacing and the wound diameter. The wound can be fixed or grow
+over the deployment, and goes back to its starting size when the probe is
+reinstalled.
+
+```{r}
+shot("wound")
+```
+
+### Calibration and sDMA
+
+HRM is accurate at low flow but loses resolution at high flow, where the other
+methods do better. **Calibration** fits each other method to HRM where both
+are reliable, so they agree. **sDMA** then uses HRM below a Péclet number
+threshold (the point where heat is carried by the sap faster than it spreads
+by conduction) and the calibrated method above it. These pages only apply
+when more than one method was calculated from raw traces.
+
+```{r}
+shot("calibration")
+shot("sdma")
+```
+
+### Water use
+
+Three steps, in order:
+
+1. **Sap flux density.** Converts heat velocity to sap flux density using the
+   wood properties. The conversion depends slightly on wood temperature, which
+   can be held constant, fixed or taken from each pulse.
+2. **Whole-tree flow.** Multiplies flux density by the sapwood area each
+   sensor represents. Each sensor measures the wood within about 0.5 cm of it,
+   so sapwood deeper than that is unmeasured. **Linear decay** assumes velocity
+   falls to zero across it, as sap velocity usually declines with depth.
+   **Constant velocity** carries the deepest sensor's velocity to the
+   heartwood, as Sap Flow Tool does; use it to compare totals with Sap Flow
+   Tool. The two agree when the sensors reach the whole sapwood.
+3. **Totals.** Sums flow into daily and hourly totals. Days with too few
+   pulses are left out rather than under-counted.
+
+```{r}
+shot("water-use-settings")
+shot("water-use")
+```
+
+## Results
+
+### Explore
+
+Plots any velocity column (raw, corrected, or the current best) for chosen
+methods and sensors, with flagged points marked and VPD alongside. Click a
+point to see its temperature trace, and see cumulative water use below.
+
+```{r}
+shot("explore")
+```
+
+### Script and export
+
+Downloads the results tables, the full analysis object, and a script with its
+settings files. The script is written from the analysis history, so it always
+matches what was run, and it includes only the settings you changed from the
+defaults. Running it in R repeats the analysis from your data files.
+
+The script can also redraw your plots. Under each plot, next to **Data
+(CSV)**, is a **Recreate in R** button (under the Explore figures it sits next
+to PNG and PDF). Pressing it adds the sapfluxr command that draws that plot to
+a Plots section at the end of the script, for example:
+
+```r
+sapfluxr::plot_corrections(x, stages = c("Raw", "Spacing corrected")) +
+  ggplot2::coord_cartesian(xlim = as.POSIXct(
+    c("2024-11-03 06:00", "2024-11-05 00:00"), tz = "Australia/Perth"
+  ))
+```
+
+The command keeps what you chose above the plot: the methods, the sensors,
+the correction stages, the time window you zoomed to, and any title,
+subtitle or legend you hid with Elements. The R version is a ggplot2 plot, so
+it is static rather than interactive, draws each sensor in its own panel, and
+uses ggplot2's colours; add layers or `theme()` settings with `+` and save it
+with `ggplot2::ggsave()`. The plots added so far are listed under **Plots** on
+this page, with the time window in the name when you had zoomed in; remove
+one with its x.
+
+```{r}
+shot("export-plots")
+```
+
+```{r}
+shot("export")
+```
+
+## References
+
+Burgess S.S.O., Adams M.A., Turner N.C., Beverly C.R., Ong C.K., Khan A.A.H. &
+Bleby T.M. (2001) An improved heat pulse method to measure low and reverse
+rates of sap flow in woody plants. *Tree Physiology* 21, 589-598.
+<https://doi.org/10.1093/treephys/21.9.589>

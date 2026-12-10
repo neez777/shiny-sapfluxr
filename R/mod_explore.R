@@ -115,7 +115,7 @@ mod_explore_ui <- function(id) {
         solidHeader = TRUE,
         plot_controls(elements = plot_elements_input(ns("elements"))),
         plotly::plotlyOutput(ns("plot"), height = "520px"),
-        plot_download(ns("download_velocity"))
+        plot_download(ns("download_velocity"), ns("recreate_velocity"))
       )
     ),
     shiny::fluidRow(
@@ -214,7 +214,9 @@ mod_explore_server <- function(id, project) {
       )
 
       am <- analysis_methods(x)
-      methods <- am$methods
+      # sDMA, once applied, is a method of its own here (see flux_method_choices()).
+      method_choices <- flux_method_choices(x)
+      methods <- unname(method_choices)
       old_m <- shiny::isolate(prev_methods())
       cur_m <- shiny::isolate(input$methods)
       sel_m <- if (length(old_m) == 0L) {
@@ -226,7 +228,7 @@ mod_explore_server <- function(id, project) {
       shiny::updateCheckboxGroupInput(
         session,
         "methods",
-        choices = methods,
+        choices = method_choices,
         selected = sel_m,
         inline = TRUE
       )
@@ -331,6 +333,18 @@ mod_explore_server <- function(id, project) {
         utils::write.csv(d, file, row.names = FALSE)
       }
     )
+
+    shiny::observeEvent(input$recreate_velocity, {
+      d <- recreate_data(session, plotted)
+      if (is.null(d)) return()
+      add_plot_command(session, paste0("Velocity, ", input$column, " (Explore page)"), plot_command(
+        "plot_velocity",
+        list(column = input$column, methods = input$methods, sensors = input$sensors,
+             show_flags = if (!isTRUE(input$show_flags)) FALSE),
+        elements = input$elements,
+        window = plot_window_code(session, d$datetime)
+      ))
+    })
 
     time_zoom <- follow_time_zoom(session, ns("velocity_plot"))
     output$plot <- plotly::renderPlotly({
