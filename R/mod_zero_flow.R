@@ -61,7 +61,8 @@ mod_zero_flow_ui <- function(id) {
               "Wind" = "wind",
               "Air temperature" = "temperature"
             ),
-            selected = c("velocity", "vpd")
+            # Replaced by the sources with data once an analysis exists.
+            selected = "velocity"
           ),
           shiny::conditionalPanel(
             condition = in_sources("velocity"),
@@ -409,6 +410,18 @@ mod_zero_flow_server <- function(id, project, status) {
                                  timeFormat = "%H:%M", timezone = "+0000")
       }
     })
+    # Tick the sources that have data. The ticks are reset only when the data
+    # available changes, so the user's own choice survives later steps.
+    sources_shown <- NULL
+    shiny::observe({
+      x <- project()
+      if (is.null(x)) return()
+      available <- zero_flow_available_sources(x)
+      if (identical(available, sources_shown)) return()
+      sources_shown <<- available
+      shiny::updateCheckboxGroupInput(session, "sources", selected = available)
+    })
+
     chosen_window <- shiny::reactive({
       if (identical(input$predawn_mode, "dynamic")) {
         v <- input$dawn_window %||% c(-4, -1)
@@ -1054,6 +1067,37 @@ zero_flow_reference <- function(x) {
   col <- if ("vh_raw_cm_hr" %in% names(v)) "vh_raw_cm_hr" else "vh_cm_hr"
   list(method = method, sensor_position = sensor,
        series = data.frame(datetime = v$datetime[rows], value = v[[col]][rows]))
+}
+
+#' The zero-flow sources an analysis has data for
+#'
+#' Sap flow always; VPD, wind and air temperature when the weather data has
+#' readings for them; soil moisture and the dendrometer when a logger series
+#' of that kind has readings. These are the sources `find_zero_flow()` can use.
+#'
+#' @param x A `sapflow` object.
+#' @return Character vector of source names, in the order the page lists them.
+#' @keywords internal
+#' @noRd
+zero_flow_available_sources <- function(x) {
+  has_weather <- function(column) {
+    w <- x$weather
+    is.data.frame(w) && column %in% names(w) && any(is.finite(w[[column]]))
+  }
+  has_series <- function(variable) {
+    s <- x$series
+    is.data.frame(s) && all(c("variable", "value") %in% names(s)) &&
+      any(is.finite(s$value[s$variable %in% variable]))
+  }
+  available <- c(
+    velocity = TRUE,
+    vpd = has_weather("vpd_kpa"),
+    dendro = has_series("dendrometer"),
+    soil = has_series("soil_moisture"),
+    wind = has_weather("wind_speed_m_s"),
+    temperature = has_weather("air_temp_c")
+  )
+  names(available)[available]
 }
 
 #' The chosen sources other than sap flow, as plot overlays

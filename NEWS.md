@@ -42,6 +42,12 @@ tagged `legacy-app-0.6.0`.
   soil moisture, wind and dendrometer; changepoints; chosen dates; cut stem),
   the sensor position check, gap filling with a preview, and an interactive
   velocity explorer with pulse traces.
+* The Zero flow page ticks the stable-night sources the analysis has data
+  for: sap flow always, VPD, wind and air temperature when the weather data
+  has them, and soil moisture and the dendrometer when those series are
+  loaded. Before, sap flow and VPD were always ticked, so the step failed when
+  no weather data was loaded. The ticks change only when the data does, so
+  sources unticked by hand stay unticked as later steps run.
 * The Explore page has a Figures box that draws the publication figures from
   the analysis (`sapfluxr::plot_figure()`).
 * Removed: the Settings page (plot colours come from sapfluxr), the separate

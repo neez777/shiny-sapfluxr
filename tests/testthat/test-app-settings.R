@@ -25,6 +25,22 @@ test_that("the wound and tree boxes start at the wood properties", {
   expect_equal(dims$sapwood_thickness, 2.5)
 })
 
+test_that("the zero-flow sources ticked are the ones with data", {
+  t <- as.POSIXct("2024-01-01", tz = "UTC") + 0:2 * 3600
+  expect_identical(zero_flow_available_sources(list()), "velocity")
+
+  x <- list(weather = data.frame(datetime = t, vpd_kpa = c(0.1, NA, 0.3),
+                                 air_temp_c = NA_real_))
+  expect_identical(zero_flow_available_sources(x), c("velocity", "vpd"))
+
+  x$weather$wind_speed_m_s <- 1
+  x$weather$air_temp_c <- 20
+  x$series <- data.frame(datetime = t, variable = c("dendrometer", "soil_moisture", "soil_moisture"),
+                         value = c(NA, 0.2, 0.3))
+  expect_identical(zero_flow_available_sources(x),
+                   c("velocity", "vpd", "soil", "wind", "temperature"))
+})
+
 test_that("zero-flow candidates are found, chosen and recorded", {
   skip_on_cran()
   x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
