@@ -80,15 +80,14 @@ mod_wound_ui <- function(id) {
           ns("coefficients"),
           label_help(
             "Coefficient table",
-            "Wound coefficients by probe spacing. The 5 mm and 6 mm tables are published by Burgess et al. (2001); the 7, 7.5 and 8 mm tables come from sapfluxr's numerical wound model, which reproduces the published tables. From the probe spacing picks the table that matches the probe settings."
+            "Wound coefficients by probe needle spacing. The 5 mm and 6 mm tables are published by Burgess et al. (2001). For 6.5 to 10 mm they come from sapfluxr's numerical wound model, which reproduces the published tables, at the probe's needle diameter (1.0 to 2.0 mm). From the probe spacing uses the probe settings. For other probes, model coefficients in R with sapfluxr::model_wound_coefficients()."
           ),
           choices = c(
             "From the probe spacing" = "",
             "5 mm spacing (Burgess et al. 2001)" = "5mm",
             "6 mm spacing (Burgess et al. 2001)" = "6mm",
-            "7 mm spacing (modelled)" = "7mm",
-            "7.5 mm spacing (modelled)" = "7.5mm",
-            "8 mm spacing (modelled, Implexx needles)" = "8mm"
+            stats::setNames(paste0(seq(6.5, 10, by = 0.5), "mm"),
+                            paste0(seq(6.5, 10, by = 0.5), " mm spacing (modelled)"))
           ),
           selected = ""
         ),
@@ -120,7 +119,8 @@ mod_wound_ui <- function(id) {
         help_text(
           "The Peclet number is calculated here, from the HRM velocity just before wound correction (after spacing correction), and later used by sDMA."
         ),
-        DT::DTOutput(ns("summary"))
+        DT::DTOutput(ns("summary")),
+        shiny::uiOutput(ns("coefficients_used"))
       )
     )
   )
@@ -352,7 +352,30 @@ mod_wound_server <- function(id, project, status) {
       rownames(tbl) <- NULL
       app_table(tbl)
     })
+
+    output$coefficients_used <- shiny::renderUI({
+      x <- project()
+      shiny::req(x, x$tree$wound$coefficients_source)
+      help_text(wound_coefficients_label(x$tree$wound))
+    })
   })
+}
+
+#' Describe the wound coefficients a correction used
+#'
+#' @param wound `x$tree$wound` from a corrected `sapflow` object.
+#' @return Single sentence.
+#' @keywords internal
+#' @noRd
+wound_coefficients_label <- function(wound) {
+  at <- c(
+    if (is.numeric(wound$spacing_mm) && !is.na(wound$spacing_mm))
+      sprintf("%g mm spacing", round(wound$spacing_mm, 2)),
+    if (is.numeric(wound$needle_diameter_mm) && !is.na(wound$needle_diameter_mm))
+      sprintf("%g mm needles", round(wound$needle_diameter_mm, 2))
+  )
+  paste0("Coefficients: ", wound$coefficients_source,
+         if (length(at)) paste0(", ", paste(at, collapse = ", ")), ".")
 }
 
 #' An empty reinstallation table

@@ -199,3 +199,16 @@ test_that("plot commands are written as sapfluxr calls", {
   lines <- plot_script_lines(list(list(id = 1L, label = "Velocity", code = "plot_velocity(x)")))
   expect_identical(tail(lines, 3), c("", "# Velocity", "plot_velocity(x)"))
 })
+
+test_that("wound_coefficients_label() names the source, spacing and needles", {
+  expect_identical(
+    wound_coefficients_label(list(coefficients_source = "sapfluxr wound model",
+                                  spacing_mm = 7.5, needle_diameter_mm = 1.27)),
+    "Coefficients: sapfluxr wound model, 7.5 mm spacing, 1.27 mm needles."
+  )
+  expect_identical(
+    wound_coefficients_label(list(coefficients_source = "user-supplied table",
+                                  spacing_mm = NA_real_, needle_diameter_mm = NA_real_)),
+    "Coefficients: user-supplied table."
+  )
+})
