@@ -80,7 +80,8 @@ plotly_config <- function(p, filename) {
 #'   what is shown for the chosen layout.
 #' @param filename Character string for the PNG export filename.
 #' @param flags Whether to mark readings flagged WARNING, SUSPECT or ERROR
-#'   with points in the flag's colour (one legend entry per flag).
+#'   with points in the flag's colour (one legend entry per flag). Readings
+#'   filled by gap filling are marked "Filled" instead.
 #' @return A plotly object with click events registered.
 #' @keywords internal
 #' @noRd
@@ -131,7 +132,15 @@ velocity_plotly <- function(
     }
   }
 
-  flag_colours <- c(WARNING = "#E69F00", SUSPECT = "#7570B3", ERROR = "#D95F02")
+  flag_colours <- c(WARNING = "#E69F00", SUSPECT = "#7570B3", ERROR = "#D95F02",
+                    Filled = "#1B9E77")
+  if (flags && "quality_flag" %in% names(d)) {
+    # Readings filled by fill_gaps() are marked as filled, not as warnings.
+    d$flag_group <- d$quality_flag
+    if ("flag_reason" %in% names(d)) {
+      d$flag_group[grepl("interpolated", d$flag_reason, fixed = TRUE)] <- "Filled"
+    }
+  }
   hover_tpl <- paste0(
     "<b>%{fullData.name}</b><br>%{x}<br>%{y:.2f} cm/hr",
     "<br>Pulse %{customdata}<extra></extra>"
@@ -177,7 +186,7 @@ velocity_plotly <- function(
     }
     if (flags && "quality_flag" %in% names(d)) {
       for (flag in names(flag_colours)) {
-        sub <- d[d$sensor_position %in% panel_sensors & d$quality_flag %in% flag &
+        sub <- d[d$sensor_position %in% panel_sensors & d$flag_group %in% flag &
                    !is.na(d$value), , drop = FALSE]
         if (nrow(sub) == 0L) next
         show_leg <- !(flag %in% shown_methods)

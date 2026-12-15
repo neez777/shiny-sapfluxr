@@ -73,30 +73,14 @@ mod_quality_ui <- function(id) {
         solidHeader = TRUE,
         shiny::checkboxGroupInput(
           ns("reasons"),
-          "Flag reasons to replace",
-          choices = c(
-            "Missing pulses" = "missing_pulse",
-            "Outliers" = "outlier",
-            "Rapid changes" = "rapid_change",
-            "Illogical values" = "illogical_value"
-          ),
-          selected = c(
-            "missing_pulse",
-            "outlier",
-            "rapid_change",
-            "illogical_value"
-          )
+          "Readings to replace",
+          # Replaced by the reasons found in the analysis, with their counts.
+          choices = stats::setNames(default_fill_reasons,
+                                    gap_fill_labels[default_fill_reasons]),
+          selected = default_fill_reasons
         ),
-        setting_numeric(
-          ns("max_gap_hours"), "Longest gap to fill (hours)",
-          "Gaps longer than this are left empty rather than filled.",
-          min = 0
-        ),
-        setting_select(
-          ns("method"), "Method",
-          "Linear joins the readings either side of the gap with a straight line; moving average uses an inverse-distance weighted mean of nearby readings.",
-          choices = c("Linear" = "linear", "Moving average" = "moving_average")
-        ),
+        shiny::uiOutput(ns("reasons_note")),
+        shiny::uiOutput(ns("fill_rule")),
         shiny::div(
           style = "display: flex; gap: 8px;",
           shiny::actionButton(
@@ -110,7 +94,8 @@ mod_quality_ui <- function(id) {
             icon = shiny::icon("play"),
             class = "btn-primary"
           )
-        )
+        ),
+        shiny::uiOutput(ns("fill_summary"))
       )
     ),
     shiny::column(
@@ -185,12 +170,44 @@ mod_quality_server <- function(id, project, status) {
         outlier_window = "quality_calculation.rolling_window_size",
         outlier_threshold = "quality_calculation.rolling_outlier_threshold",
         max_change = "quality_calculation.max_change_cm_hr",
-        cross_sensor_threshold = "quality_calculation.cross_sensor_threshold",
-        max_gap_hours = "gap_filling.max_gap_hours"
-      ),
-      select = c(method = "gap_filling.method")
+        cross_sensor_threshold = "quality_calculation.cross_sensor_threshold"
+      )
     )
     changed <- function(id) setting_arg(input[[id]], settings()[[id]])
+
+    # The reasons offered are the ones in the analysis, with their counts. A
+    # reason seen for the first time is ticked if sapfluxr fills it by default;
+    # the user's ticks are kept for the others.
+    reasons_shown <- NULL
+    shiny::observe({
+      x <- project()
+      if (is.null(x)) return()
+      choices <- gap_fill_choices(x)
+      if (identical(choices, reasons_shown)) return()
+      current <- shiny::isolate(input$reasons)
+      first_seen <- setdiff(choices, reasons_shown)
+      selected <- union(intersect(current, choices),
+                        intersect(first_seen, default_fill_reasons))
+      reasons_shown <<- choices
+      shiny::updateCheckboxGroupInput(session, "reasons", choices = choices,
+                                      selected = selected)
+    })
+
+    output$reasons_note <- shiny::renderUI({
+      x <- project()
+      if (is.null(x) || is.null(x$velocity) || length(gap_fill_choices(x)) > 0L) return(NULL)
+      help_text("No flagged or empty readings to replace.")
+    })
+
+    output$fill_rule <- shiny::renderUI({
+      help_text(fill_rule_text(analysis_setting(project(), "gap_filling.max_gap_readings")))
+    })
+
+    output$fill_summary <- shiny::renderUI({
+      x <- project()
+      if (!identical(step_state(status(), "fill_gaps")$state, "done")) return(NULL)
+      shiny::p(fill_summary_text(x$tree$filled_gaps, done = TRUE))
+    })
 
     shiny::observeEvent(input$run_flags, {
       args <- list(
@@ -222,11 +239,8 @@ mod_quality_server <- function(id, project, status) {
       args <- list(
         x = x,
         reasons = if (is.null(input$reasons)) character(0) else input$reasons,
-        max_gap_hours = changed("max_gap_hours"),
-        method = changed("method"),
         dry_run = TRUE
       )
-      args <- Filter(Negate(is.null), args)
       res <- capture_conditions(function() do.call(sapfluxr::fill_gaps, args))
       if (report_conditions(res)) {
         preview_data(res$value)
@@ -235,9 +249,7 @@ mod_quality_server <- function(id, project, status) {
 
     shiny::observeEvent(input$run_fill, {
       args <- list(
-        reasons = if (is.null(input$reasons)) character(0) else input$reasons,
-        max_gap_hours = changed("max_gap_hours"),
-        method = changed("method")
+        reasons = if (is.null(input$reasons)) character(0) else input$reasons
       )
       run_step(project, "fill_gaps", args, label = "Filling gaps")
       preview_data(NULL)
@@ -252,6 +264,16 @@ mod_quality_server <- function(id, project, status) {
                                       selected = selected, inline = TRUE)
     })
 
+    # After gap filling, the filled values are shown over the raw velocities.
+    plot_column <- shiny::reactive({
+      x <- project()
+      if (!is.null(x) && "vh_filled_cm_hr" %in% names(x$velocity)) {
+        "vh_filled_cm_hr"
+      } else {
+        "vh_raw_cm_hr"
+      }
+    })
+
     plotted <- shiny::reactive({
       x <- project()
       shiny::req(x)
@@ -262,7 +284,7 @@ mod_quality_server <- function(id, project, status) {
         shiny::need(length(input$plot_methods) > 0L, "Select at least one method to show.")
       )
       tryCatch(
-        sapfluxr::plot_data(x, "velocity", column = "vh_raw_cm_hr",
+        sapfluxr::plot_data(x, "velocity", column = plot_column(),
                             methods = input$plot_methods),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
@@ -285,7 +307,7 @@ mod_quality_server <- function(id, project, status) {
       content = function(file) {
         d <- as.data.frame(plotted())
         d$datetime <- format(d$datetime, "%Y-%m-%d %H:%M:%S")
-        names(d)[names(d) == "value"] <- "vh_raw_cm_hr"
+        names(d)[names(d) == "value"] <- plot_column()
         utils::write.csv(d, file, row.names = FALSE)
       }
     )
@@ -295,7 +317,7 @@ mod_quality_server <- function(id, project, status) {
       if (is.null(d)) return()
       add_plot_command(session, "Quality flags (Quality page)", plot_command(
         "plot_velocity",
-        list(column = "vh_raw_cm_hr", methods = input$plot_methods,
+        list(column = plot_column(), methods = input$plot_methods,
              sensors = layout_sensors(input$plot_layout)),
         elements = input$plot_elements,
         window = plot_window_code(session, d$datetime)
@@ -361,23 +383,7 @@ mod_quality_server <- function(id, project, status) {
       if (is.null(df)) {
         return(help_text("Click Preview to inspect which gaps would be filled."))
       }
-      n_gaps <- nrow(df)
-      if (n_gaps == 0L) {
-        return(shiny::p("No gaps found."))
-      }
-      filled_idx <- !is.na(df$filled) & df$filled
-      n_filled <- sum(filled_idx)
-      n_pulses_total <- sum(df$n_pulses, na.rm = TRUE)
-      n_pulses_filled <- sum(df$n_pulses[filled_idx], na.rm = TRUE)
-      shiny::p(
-        sprintf(
-          "%d gap(s) found: %d would be filled (%d of %d pulses).",
-          n_gaps,
-          n_filled,
-          n_pulses_filled,
-          n_pulses_total
-        )
-      )
+      shiny::p(fill_summary_text(df, done = FALSE))
     })
 
     output$preview_table <- DT::renderDT({
@@ -391,4 +397,107 @@ mod_quality_server <- function(id, project, status) {
       app_table(as.data.frame(df, stringsAsFactors = FALSE))
     })
   })
+}
+
+#' Gap-filling reasons, with labels
+#'
+#' @keywords internal
+#' @noRd
+gap_fill_labels <- c(
+  missing_value = "Empty readings",
+  outlier = "Outliers",
+  rapid_change = "Rapid changes",
+  illogical_value = "Illogical values",
+  negative_velocity = "Negative velocities",
+  cross_sensor = "Cross-sensor outliers"
+)
+
+#' Reasons sapfluxr::fill_gaps() replaces by default
+#'
+#' @keywords internal
+#' @noRd
+default_fill_reasons <- c("missing_value", "outlier", "rapid_change", "illogical_value")
+
+#' Reasons present in the analysis, labelled with their counts
+#'
+#' Empty readings are those with no uncorrected velocity; the others are the
+#' flag reasons from sapfluxr::flag_quality(). Counts are readings, over all
+#' methods and sensors.
+#'
+#' @param x A `sapflow` object.
+#' @return Named character vector for `checkboxGroupInput()` choices: values
+#'   are reasons, names are labels such as `"Rapid changes (3)"`.
+#' @keywords internal
+#' @noRd
+gap_fill_choices <- function(x) {
+  v <- x$velocity
+  if (!is.data.frame(v) || nrow(v) == 0L) return(character(0))
+  reasons <- strsplit(as.character(v$flag_reason), ";", fixed = TRUE)
+  counts <- vapply(names(gap_fill_labels), function(r) {
+    if (r == "missing_value") return(sum(is.na(v$vh_raw_cm_hr)))
+    sum(vapply(reasons, function(rs) r %in% rs, logical(1)))
+  }, numeric(1))
+  present <- names(counts)[counts > 0]
+  if (length(present) == 0L) return(character(0))
+  stats::setNames(present, sprintf("%s (%s)", gap_fill_labels[present],
+                                   format(counts[present], big.mark = ",", trim = TRUE)))
+}
+
+#' What gap filling fills
+#'
+#' @param max_readings The `gap_filling.max_gap_readings` setting.
+#' @return Character string.
+#' @keywords internal
+#' @noRd
+fill_rule_text <- function(max_readings) {
+  if (length(max_readings) != 1L || !is.finite(max_readings)) max_readings <- 1
+  if (max_readings == 1) {
+    lead <- "A reading is filled only when it is the only one missing in a row"
+    longer <- "Gaps of two or more readings"
+  } else {
+    lead <- sprintf("Readings are filled only when no more than %s are missing in a row",
+                    format(max_readings))
+    longer <- "Longer gaps"
+  }
+  paste0(lead, " and the readings either side are flagged OK, with a straight line ",
+         "between them. ", longer, " stay empty, as do readings next to a flagged ",
+         "one. Readings are counted, so this works the same at any reading interval.")
+}
+
+#' One-line summary of a gap-filling report
+#'
+#' @param report Gap table from `sapfluxr::fill_gaps()` (its dry run, or
+#'   `x$tree$filled_gaps`).
+#' @param done `TRUE` for a fill that has run, `FALSE` for a preview.
+#' @return Character string.
+#' @keywords internal
+#' @noRd
+fill_summary_text <- function(report, done) {
+  if (is.null(report) || nrow(report) == 0L) {
+    return(if (done) "There were no gaps to fill." else "No gaps found.")
+  }
+  readings <- function(n) sprintf("%s reading%s", format(n, big.mark = ","),
+                                  if (n == 1) "" else "s")
+  gaps <- function(n) sprintf("%s gap%s", format(n, big.mark = ","), if (n == 1) "" else "s")
+  outcome <- report$outcome
+  # Rows, so the counts match the reasons' counts.
+  n <- report$n_rows %||% report$n_readings
+  filled <- outcome == "filled"
+  text <- sprintf("%s %s in %s.", if (done) "Filled" else "Would fill",
+                  readings(sum(n[filled])), gaps(sum(filled)))
+  why <- c(too_long = "too long to fill",
+           flagged_neighbour = "next to a reading that is not OK",
+           series_end = "at the start or end of a record, with no reading on one side")
+  empty <- character(0)
+  for (o in names(why)) {
+    hit <- outcome == o
+    if (any(hit)) {
+      empty <- c(empty, sprintf("%s (%s) %s", gaps(sum(hit)), readings(sum(n[hit])), why[[o]]))
+    }
+  }
+  if (length(empty) > 0L) {
+    text <- paste0(text, " ", if (done) "Left" else "Would leave", " empty: ",
+                   paste(empty, collapse = "; "), ".")
+  }
+  text
 }

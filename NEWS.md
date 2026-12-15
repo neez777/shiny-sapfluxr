@@ -48,6 +48,26 @@ tagged `legacy-app-0.6.0`.
   loaded. Before, sap flow and VPD were always ticked, so the step failed when
   no weather data was loaded. The ticks change only when the data does, so
   sources unticked by hand stay unticked as later steps run.
+* Gap filling on the Quality page:
+  * The readings to replace are the ones found in the analysis, each with its
+    count: empty readings, outliers, rapid changes, illogical values, and
+    negative or cross-sensor readings when flagged. "Missing pulses" was
+    always filled whether it was ticked or not; "Empty readings" now does what
+    its box says.
+  * A reading is filled only when it is the only one missing in a row and
+    the readings either side are OK, at any reading interval (sapfluxr's new
+    rule). The "Longest gap to fill (hours)" and "Method" inputs are gone; a
+    line in the box states the rule.
+  * After Fill gaps, a line under the buttons says how many readings were
+    filled and how many gaps were left empty, and why: too long, next to a
+    reading that is not OK, or at the start or end of the record. The Preview says the
+    same of what would be filled.
+  * The Flags plot shows the filled velocities, with the filled readings
+    marked as "Filled".
+* The Calibration plot has the Sensors control the other plots have:
+  together (both sensors in one panel per method, the inner sensor's fit
+  dotted), separate panels, or one sensor.
+* The Elements control above each plot no longer has a help icon.
 * The Explore page has a Figures box that draws the publication figures from
   the analysis (`sapfluxr::plot_figure()`).
 * Removed: the Settings page (plot colours come from sapfluxr), the separate

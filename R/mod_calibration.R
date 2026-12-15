@@ -94,7 +94,10 @@ mod_calibration_ui <- function(id) {
           title = "Calibration",
           status = "info",
           solidHeader = TRUE,
-          plot_controls(elements = plot_elements_input(ns("plot_elements"))),
+          plot_controls(
+            sensors = plot_sensors_input(ns("plot_layout")),
+            elements = plot_elements_input(ns("plot_elements"))
+          ),
           plotly::plotlyOutput(ns("plot"), height = "480px")
         )
       )
@@ -344,7 +347,8 @@ mod_calibration_server <- function(id, project, status) {
         sapfluxr::plot_data(x, "calibration"),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
-      apply_plot_elements(calibration_plotly(d, attr(d, "fits")), input$plot_elements)
+      p <- calibration_plotly(d, attr(d, "fits"), layout = input$plot_layout %||% "separate")
+      apply_plot_elements(p, input$plot_elements)
     })
   })
 }

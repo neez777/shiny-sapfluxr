@@ -214,6 +214,23 @@ test_that("calibration panels form a grid with each fit's equation", {
   expect_equal(sum(trace_names(b) == "Fit"), 3)
   expect_equal(sum(vapply(b$x$data, function(tr) isTRUE(tr$showlegend), TRUE)), 3)
 
+  # Together: one panel per method, both sensors in it.
+  b <- plotly::plotly_build(calibration_plotly(d, fits, layout = "together"))
+  expect_null(b$x$layout$xaxis3)
+  labels <- vapply(b$x$layout$annotations, `[[`, "", "text")
+  expect_setequal(labels[!grepl("y =", labels)], c("MHR", "Tmax_Klu"))
+  expect_true(any(grepl("^Outer sensor: y = .*<br>Inner sensor: y = ", labels)))
+  expect_setequal(unique(trace_names(b)),
+                  c("Paired readings, outer sensor", "Paired readings, inner sensor",
+                    "Fit, outer sensor", "Fit, inner sensor", "1:1 line"))
+  inner_fit <- b$x$data[trace_names(b) == "Fit, inner sensor"]
+  expect_true(all(vapply(inner_fit, function(tr) tr$line$dash, "") == "dot"))
+
+  # One sensor alone.
+  b <- plotly::plotly_build(calibration_plotly(d, fits, layout = "inner"))
+  labels <- vapply(b$x$layout$annotations, `[[`, "", "text")
+  expect_identical(labels[!grepl("^y =", labels)], "Inner sensor, MHR")
+
   # Nothing calibrated says so.
   fits$calibrated <- FALSE
   b <- plotly::plotly_build(calibration_plotly(d, fits))

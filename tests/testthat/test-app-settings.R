@@ -260,3 +260,40 @@ test_that("the probe page starts at the logger file's heat pulse duration", {
     expect_equal(base_cfg()$probe$heat_pulse_duration, 2)
   })
 })
+
+test_that("gap filling offers the reasons found, with their counts", {
+  vh <- data.frame(
+    datetime = as.POSIXct("2024-10-03 00:00", tz = "UTC") + 0:29 * 3600,
+    pulse_id = 1:30, method = "HRM", sensor_position = "outer",
+    vh_raw_cm_hr = c(rep(2, 15), 40, rep(2, 12), NA, 2)
+  )
+  x <- sapfluxr::flag_quality(sapfluxr::sapflow(velocity = vh), check_position = FALSE)
+  choices <- gap_fill_choices(x)
+  expect_true(all(c("missing_value", "outlier") %in% choices))
+  expect_identical(names(choices)[choices == "missing_value"], "Empty readings (1)")
+  expect_false("negative_velocity" %in% choices)
+  expect_identical(gap_fill_choices(sapfluxr::sapflow(velocity = vh[1:5, ])), character(0))
+})
+
+test_that("the gap-filling summary says what was filled and what was left", {
+  report <- data.frame(n_rows = c(1, 1, 5, 1, 2), n_readings = c(1, 1, 5, 1, 2),
+                       filled = c(TRUE, TRUE, FALSE, FALSE, FALSE),
+                       outcome = c("filled", "filled", "too_long", "flagged_neighbour",
+                                   "series_end"))
+  expect_identical(
+    fill_summary_text(report, done = TRUE),
+    paste("Filled 2 readings in 2 gaps. Left empty: 1 gap (5 readings) too long to fill;",
+          "1 gap (1 reading) next to a reading that is not OK;",
+          "1 gap (2 readings) at the start or end of a record, with no reading on one side.")
+  )
+  expect_identical(fill_summary_text(report[1, ], done = FALSE),
+                   "Would fill 1 reading in 1 gap.")
+  expect_identical(fill_summary_text(report[0, ], done = TRUE),
+                   "There were no gaps to fill.")
+})
+
+test_that("the gap-filling rule follows the setting", {
+  expect_match(fill_rule_text(1), "^A reading is filled only when it is the only one")
+  expect_match(fill_rule_text(NULL), "Gaps of two or more readings stay empty")
+  expect_match(fill_rule_text(3), "no more than 3 are missing in a row")
+})

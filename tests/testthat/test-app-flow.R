@@ -56,7 +56,7 @@ test_that("the example analysis runs through every page", {
     expect_identical(output$`calibration-applies`, "yes")
     session$setInputs(`quality-flag_negative` = TRUE, `quality-check_position` = TRUE,
                       `quality-cross_sensor` = FALSE, `quality-run_flags` = 1)
-    session$setInputs(`quality-reasons` = c("missing_pulse", "outlier", "rapid_change",
+    session$setInputs(`quality-reasons` = c("missing_value", "outlier", "rapid_change",
                                             "illogical_value"),
                       `quality-run_fill` = 1)
     # Inputs as the browser fills them: at the analysis settings.

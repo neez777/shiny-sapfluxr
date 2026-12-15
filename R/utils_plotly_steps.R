@@ -81,10 +81,7 @@ set_plot_titles <- function(p, title, subtitle = NULL, margin = list(t = 70)) {
 plot_elements_input <- function(id) {
   shiny::checkboxGroupInput(
     id,
-    label_help("Elements", paste(
-      "Parts of the plot to show. Untick them for a clean figure to save with",
-      "the camera icon."
-    )),
+    "Elements",
     choices = c("Title" = "title", "Subtitle" = "subtitle", "Legend" = "legend"),
     selected = c("title", "subtitle", "legend"),
     inline = TRUE
@@ -564,21 +561,24 @@ offset_plotly <- function(d, model = c("segment", "gradient"), minima = NULL,
 
 #' Build an interactive grid of calibration fits
 #'
-#' One panel per sensor (rows) and calibrated secondary method (columns): the
+#' One panel per calibrated secondary method (columns) and sensor (rows): the
 #' paired readings in the calibration window, the 1:1 line and the fitted curve,
-#' with the fit's equation in the corner.
+#' with the fit's equation in the corner. With the sensors together, each
+#' method's panel holds both sensors, their readings coloured by sensor and the
+#' inner sensor's fit dotted.
 #'
 #' @param d Data frame from `sapfluxr::plot_data(x, "calibration")`:
 #'   `sensor_position`, `method`, `primary` (corrected HRM, cm/hr) and
 #'   `secondary` (cm/hr).
 #' @param fits Calibration fits: `sensor_position`, `method`, `intercept`,
 #'   `slope`, `quadratic`, `r_squared`, `n_points`, `calibrated`.
+#' @param layout `"separate"`, `"together"`, `"outer"` or `"inner"`.
 #' @param filename PNG export filename.
 #' @param uirevision Zoom is kept across redraws while this stays the same.
 #' @return A plotly object.
 #' @keywords internal
 #' @noRd
-calibration_plotly <- function(d, fits, filename = "calibration",
+calibration_plotly <- function(d, fits, layout = "separate", filename = "calibration",
                                uirevision = "calibration") {
   none <- function() empty_plotly("No calibrated methods to show", filename)
   if (!is.data.frame(d) || !is.data.frame(fits) || nrow(fits) == 0L) return(none())
@@ -587,13 +587,16 @@ calibration_plotly <- function(d, fits, filename = "calibration",
   has_pts <- paste(kept$sensor_position, kept$method) %in%
     paste(d$sensor_position, d$method)
   kept <- kept[has_pts, , drop = FALSE]
+  lay <- sensor_layout(unique(as.character(kept$sensor_position)), layout)
+  kept <- kept[kept$sensor_position %in% unlist(lay$panels), , drop = FALSE]
   if (nrow(kept) == 0L) return(none())
 
-  sensors <- plot_sensor_order(kept$sensor_position)
+  rows <- lay$panels
   methods <- sort(unique(as.character(kept$method)))
   colours <- method_colours(methods)
+  point_colours <- c(outer = "rgba(0,114,178,0.45)", inner = "rgba(213,94,0,0.45)")
   n_cols <- length(methods)
-  panels <- vector("list", length(sensors) * n_cols)
+  panels <- vector("list", length(rows) * n_cols)
   annotations <- list()
   shown <- character(0)
   first_legend <- function(group) {
@@ -602,46 +605,69 @@ calibration_plotly <- function(d, fits, filename = "calibration",
     show
   }
 
-  for (r in seq_along(sensors)) {
+  for (r in seq_along(rows)) {
     for (j in seq_len(n_cols)) {
-      s <- sensors[[r]]
       m <- methods[[j]]
       idx <- (r - 1L) * n_cols + j
-      fit <- kept[kept$sensor_position == s & kept$method == m, , drop = FALSE]
-      if (nrow(fit) == 0L) {
+      fit_r <- kept[kept$sensor_position %in% rows[[r]] & kept$method == m, , drop = FALSE]
+      sensors <- plot_sensor_order(fit_r$sensor_position)
+      if (length(sensors) == 0L) {
         panels[[idx]] <- plotly::plotly_empty(type = "scatter", mode = "markers")
         next
       }
-      fit <- fit[1L, , drop = FALSE]
-      sub <- d[d$sensor_position == s & d$method == m, , drop = FALSE]
-
-      both <- range(c(sub$secondary, sub$primary))
-      x_fit <- seq(min(sub$secondary), max(sub$secondary), length.out = 100L)
-      quad <- if ("quadratic" %in% names(fit)) as.numeric(fit$quadratic) else NA_real_
-      has_quad <- is.finite(quad)
-      y_fit <- fit$intercept + fit$slope * x_fit + if (has_quad) quad * x_fit^2 else 0
+      together <- lay$together && length(rows[[r]]) > 1L
+      sub_all <- d[d$sensor_position %in% sensors & d$method == m, , drop = FALSE]
+      both <- range(c(sub_all$secondary, sub_all$primary))
 
       p_i <- plotly::plot_ly()
-      p_i <- plotly::add_trace(
-        p_i, x = sub$secondary, y = sub$primary,
-        type = "scatter", mode = "markers",
-        name = "Paired readings", legendgroup = "points",
-        showlegend = first_legend("points"),
-        marker = list(color = "rgba(102,102,102,0.45)", size = 5),
-        hovertemplate = paste0("<b>", m, "</b> %{x:.2f} cm/hr<br>",
-                               "<b>HRM</b> %{y:.2f} cm/hr<extra></extra>")
-      )
+      equations <- character(0)
+      for (s in sensors) {
+        fit <- fit_r[fit_r$sensor_position == s, , drop = FALSE][1L, , drop = FALSE]
+        sub <- sub_all[sub_all$sensor_position == s, , drop = FALSE]
+        x_fit <- seq(min(sub$secondary), max(sub$secondary), length.out = 100L)
+        quad <- if ("quadratic" %in% names(fit)) as.numeric(fit$quadratic) else NA_real_
+        has_quad <- is.finite(quad)
+        y_fit <- fit$intercept + fit$slope * x_fit + if (has_quad) quad * x_fit^2 else 0
+        points_group <- if (together) paste0("points_", s) else "points"
+        fit_group <- if (together) paste0("fit_", s) else "fit"
+        sensor_name <- plot_sensor_label(s)
+
+        p_i <- plotly::add_trace(
+          p_i, x = sub$secondary, y = sub$primary,
+          type = "scatter", mode = "markers",
+          name = if (together) paste("Paired readings,", tolower(sensor_name)) else "Paired readings",
+          legendgroup = points_group, showlegend = first_legend(points_group),
+          marker = list(
+            color = if (together) unname(point_colours[[s]] %||% "rgba(102,102,102,0.45)")
+                    else "rgba(102,102,102,0.45)",
+            size = 5
+          ),
+          hovertemplate = paste0("<b>", sensor_name, "</b><br><b>", m, "</b> %{x:.2f} cm/hr<br>",
+                                 "<b>HRM</b> %{y:.2f} cm/hr<extra></extra>")
+        )
+        p_i <- plotly::add_trace(
+          p_i, x = x_fit, y = y_fit, type = "scatter", mode = "lines",
+          name = if (together) paste("Fit,", tolower(sensor_name)) else "Fit",
+          legendgroup = fit_group, showlegend = first_legend(fit_group),
+          line = list(color = unname(colours[[m]]), width = 2,
+                      dash = if (together && identical(s, "inner")) "dot" else "solid"),
+          hoverinfo = "skip"
+        )
+        equations <- c(equations, paste0(
+          if (together) paste0(sensor_name, ": ") else "",
+          "y = ",
+          if (has_quad) sprintf("%.4f x\u00b2 + ", quad) else "",
+          sprintf("%.2f x %s %.2f", fit$slope, if (fit$intercept < 0) "-" else "+",
+                  abs(fit$intercept)),
+          sprintf(if (together) ", R\u00b2 = %.3f, n = %d" else "<br>R\u00b2 = %.3f, n = %d",
+                  fit$r_squared, as.integer(fit$n_points))
+        ))
+      }
       p_i <- plotly::add_trace(
         p_i, x = both, y = both, type = "scatter", mode = "lines",
         name = "1:1 line", legendgroup = "oneone",
         showlegend = first_legend("oneone"),
         line = list(color = "#7F7F7F", width = 1, dash = "dash"),
-        hoverinfo = "skip"
-      )
-      p_i <- plotly::add_trace(
-        p_i, x = x_fit, y = y_fit, type = "scatter", mode = "lines",
-        name = "Fit", legendgroup = "fit", showlegend = first_legend("fit"),
-        line = list(color = unname(colours[[m]]), width = 2),
         hoverinfo = "skip"
       )
       panels[[idx]] <- plotly::layout(
@@ -652,20 +678,14 @@ calibration_plotly <- function(d, fits, filename = "calibration",
 
       x_dom <- if (idx == 1L) "x domain" else paste0("x", idx, " domain")
       y_dom <- if (idx == 1L) "y domain" else paste0("y", idx, " domain")
-      equation <- paste0(
-        "y = ",
-        if (has_quad) sprintf("%.4f x\u00b2 + ", quad) else "",
-        sprintf("%.2f x %s %.2f", fit$slope, if (fit$intercept < 0) "-" else "+",
-                abs(fit$intercept)),
-        sprintf("<br>R\u00b2 = %.3f, n = %d", fit$r_squared, as.integer(fit$n_points))
-      )
+      label <- if (together) m else paste0(plot_sensor_label(sensors[[1L]]), ", ", m)
       annotations <- c(annotations, list(
-        list(text = paste0(plot_sensor_label(s), ", ", m),
+        list(text = label,
              xref = x_dom, yref = y_dom, x = 0, y = 1,
              xanchor = "left", yanchor = "bottom",
              showarrow = FALSE, font = list(size = 12)),
-        list(text = equation, xref = x_dom, yref = y_dom, x = 1, y = 0,
-             xanchor = "right", yanchor = "bottom", align = "right",
+        list(text = paste(equations, collapse = "<br>"), xref = x_dom, yref = y_dom,
+             x = 1, y = 0, xanchor = "right", yanchor = "bottom", align = "right",
              showarrow = FALSE, font = list(size = 11))
       ))
     }
@@ -674,7 +694,7 @@ calibration_plotly <- function(d, fits, filename = "calibration",
   p <- if (length(panels) == 1L) {
     panels[[1L]]
   } else {
-    plotly::subplot(panels, nrows = length(sensors), titleX = TRUE, titleY = TRUE,
+    plotly::subplot(panels, nrows = length(rows), titleX = TRUE, titleY = TRUE,
                     margin = c(0.06, 0.02, 0.08, 0.06))
   }
   p <- classic_layout(

@@ -205,8 +205,13 @@ Flags velocities that are impossible (ERROR) or doubtful (SUSPECT): values
 beyond a believable limit, outliers from a moving window, sudden steps, and
 sensors that disagree with each other. Flags are added, not acted on, so you
 can see what was flagged before anything is removed. **Gap filling** then
-fills short gaps, up to the longest gap you allow, and leaves longer ones
-empty.
+replaces the readings you tick (empty readings and each kind of flag found,
+with their counts). A reading is filled only when it is the only one missing
+in a row and the readings either side are flagged OK, with a straight line
+between them, so it works the same at any reading interval. Longer gaps, and
+readings next to a flagged one, stay empty. After filling, the plot
+shows the filled velocities with the filled readings marked, and a line under
+the buttons says how many readings were filled and how many were left empty.
 
 ```{r}
 shot("quality")

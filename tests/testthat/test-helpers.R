@@ -37,7 +37,7 @@ test_that("run_step replaces the object on success and keeps it on error", {
   expect_identical(shiny::isolate(project()), x)
 
   # NULL arguments are dropped so the package default applies.
-  ok <- shiny::isolate(run_step(project, "fill_gaps", list(method = NULL)))
+  ok <- shiny::isolate(run_step(project, "fill_gaps", list(max_gap_readings = NULL)))
   expect_true(ok)
 
   empty <- shiny::reactiveVal(NULL)
