@@ -20,6 +20,11 @@ mod_velocity_ui <- function(id) {
         shiny::conditionalPanel(
           condition = "output.input_kind != 'velocity'",
           ns = ns,
+          help_text(
+            "Once calculated, Compare variants shows every baseline and HRM option",
+            "side by side. Pulses missing from the record always get a row,",
+            "flagged missing_pulse."
+          ),
           shiny::checkboxGroupInput(
             ns("methods"),
             label_help("Methods", paste(
@@ -59,30 +64,31 @@ mod_velocity_ui <- function(id) {
             setting_select(
               ns("hrm_timing"), "HRM window timing",
               paste(
-                "Where the 60 to 100 s HRM window is counted from. ICT International",
-                "loggers and Sap Flow Tool count from the end of the heat pulse, so",
-                "the window starts the pulse duration later. Burgess et al. (2001)",
-                "describe it as after the release of the pulse; counting from its",
-                "start uses the window as written."
+                "Where the 60 to 100 s HRM window is counted from. Counting from the",
+                "start of the pulse is the method described by Burgess et al. (2001).",
+                "Counting from the end of the pulse is the method ICT International",
+                "use in Sap Flow Tool, which starts the window the pulse duration",
+                "later."
               ),
               choices = c(
-                "From the end of the heat pulse" = "pulse_end",
-                "From the start of the heat pulse" = "pulse_start"
+                "From start of pulse (Burgess)" = "pulse_start",
+                "From end of pulse (ICT)" = "pulse_end"
               )
             ),
             setting_select(
               ns("hrm_averaging"), "HRM averaging",
               paste(
-                "How the window is averaged. ICT International and Sap Flow Tool",
-                "average the downstream and upstream rises over the window and take",
-                "one ratio, which is steadier when the upstream rise is small.",
-                "Burgess et al. (2001) take the ratio at each sample and average the",
-                "ratios. The two can differ by a few per cent, in either direction,",
-                "depending on how the ratio changes across the window."
+                "How the window is averaged. HRM (Burgess) takes the ratio of the",
+                "downstream and upstream rises at each sample and averages the ratios,",
+                "as Burgess et al. (2001) describe. HRM (ICT) averages the rises over",
+                "the window and takes one ratio, as ICT International's Sap Flow Tool",
+                "does, which is steadier when the upstream rise is small. The two can",
+                "differ by a few per cent, in either direction, depending on how the",
+                "ratio changes across the window."
               ),
               choices = c(
-                "Ratio of the mean rises" = "ratio_of_means",
-                "Mean of the ratios" = "mean_of_ratios"
+                "HRM (Burgess)" = "mean_of_ratios",
+                "HRM (ICT)" = "ratio_of_means"
               )
             )
           ),
@@ -162,19 +168,6 @@ mod_velocity_ui <- function(id) {
             step = 0.05
           ),
           shiny::uiOutput(ns("spacing_note")),
-          shiny::conditionalPanel(
-            condition = "output.input_kind != 'velocity'",
-            ns = ns,
-            shiny::checkboxInput(
-              ns("fill_missing"),
-              label_help("Add rows for missing pulses", paste(
-                "Where the logger skipped a pulse, add a row with no velocity and the",
-                "flag missing_pulse, so gaps show in plots and can be filled on the",
-                "Quality page."
-              )),
-              value = TRUE
-            )
-          ),
           shiny::actionButton(
             ns("run"),
             "Calculate",
@@ -203,6 +196,49 @@ mod_velocity_ui <- function(id) {
         help_text(
           "Drag to zoom and double-click to zoom out. The camera icon saves the plot",
           "as an image. Click a point to show that pulse's trace below."
+        )
+      ),
+      shiny::conditionalPanel(
+        condition = "output.has_variants == 'yes'",
+        ns = ns,
+        shinydashboard::box(
+          width = NULL,
+          title = "Compare variants",
+          status = "info",
+          solidHeader = TRUE,
+          collapsible = TRUE,
+          collapsed = TRUE,
+          shiny::fluidRow(
+            shiny::column(
+              6,
+              shiny::selectInput(
+                ns("variant_method"),
+                label_help("Method", paste(
+                  "Every variant of these methods, calculated from the traces with the",
+                  "k and probe spacing of the last calculation. HRM has a variant for",
+                  "each averaging, window timing and baseline; MHR for each baseline,",
+                  "with and without smoothing; Tmax for Cohen and Kluitenberg, with",
+                  "and without smoothing (Tmax does not depend on the baseline)."
+                )),
+                choices = variant_method_choices()
+              )
+            ),
+            shiny::column(
+              6,
+              shiny::radioButtons(ns("variant_sensor"), "Sensor",
+                                  choices = c("Outer" = "outer", "Inner" = "inner"),
+                                  inline = TRUE)
+            )
+          ),
+          plotly::plotlyOutput(ns("variant_plot"), height = "520px"),
+          plot_download(ns("download_variants"), ns("recreate_variants")),
+          DT::DTOutput(ns("variant_table")),
+          help_text(
+            "The variant the analysis uses is drawn thicker and marked in use.",
+            "Click a variant in the legend to hide or show it, or double-click to",
+            "show it alone; the table and the downloads follow. To use another",
+            "variant, choose it in Settings and calculate again."
+          )
         )
       ),
       shinydashboard::box(
@@ -467,8 +503,7 @@ mod_velocity_server <- function(id, project, status) {
         sg_window = if (is_sg) setting_arg(input$sg_window, s$sg_window),
         sg_order = if (is_sg) setting_arg(input$sg_order, s$sg_order),
         k = k,
-        probe_spacing = spacing,
-        fill_missing = isTRUE(input$fill_missing)
+        probe_spacing = spacing
       )
       run_step(project, "calc_velocity", args, label = "Velocity calculation")
     })
@@ -527,6 +562,98 @@ mod_velocity_server <- function(id, project, status) {
              sensors = layout_sensors(input$plot_layout), show_flags = FALSE),
         elements = input$plot_elements,
         window = plot_window_code(session, d$datetime)
+      ))
+    })
+
+    # Every variant of one method, for comparison ------------------------------
+    output$has_variants <- shiny::renderText({
+      x <- project()
+      ok <- !is.null(x) && !is_logger() && !is.null(x$velocity) &&
+        !is.null(x$pulses)
+      if (ok) "yes" else "no"
+    })
+    shiny::outputOptions(output, "has_variants", suspendWhenHidden = FALSE)
+
+    # Each set of variants is numbered, so the legend's ticks apply only to the
+    # set they were made on. Nothing is calculated while the box is collapsed.
+    variant_set <- 0L
+    variants <- shiny::reactive({
+      x <- project()
+      shiny::req(x, !is_logger(), !is.null(x$velocity), input$variant_method)
+      methods <- variant_groups()[[input$variant_method]]
+      v <- tryCatch(
+        sapfluxr::velocity_variants(x, methods = methods),
+        error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
+      )
+      v <- v[v$sensor_position == (input$variant_sensor %||% "outer"), , drop = FALSE]
+      v$label <- ifelse(v$in_use, paste(v$variant, "(in use)"), v$variant)
+      variant_set <<- variant_set + 1L
+      attr(v, "set") <- variant_set
+      v
+    })
+
+    # The variants ticked on in the plot's legend; a new set shows them all.
+    variant_ticks <- shiny::reactiveVal(list(set = 0L, shown = NULL))
+    shown_names <- function(v) {
+      ticks <- variant_ticks()
+      if (identical(ticks$set, attr(v, "set"))) ticks$shown else unique(v$variant)
+    }
+    shiny::observeEvent(plotly_event("plotly_restyle", source = session$ns("variants")), {
+      ev <- plotly_event("plotly_restyle", source = session$ns("variants"))
+      v <- variants()
+      shown <- legend_visibility(ev, unique(v$variant), shiny::isolate(shown_names(v)))
+      if (!is.null(shown)) variant_ticks(list(set = attr(v, "set"), shown = shown))
+    })
+    shown_variants <- shiny::reactive({
+      v <- variants()
+      v[v$variant %in% shown_names(v), , drop = FALSE]
+    })
+
+    output$variant_plot <- plotly::renderPlotly({
+      variants_plotly(variants(), source = session$ns("variants"),
+                      filename = paste0(project()$tree$tree_id %||% "tree", "_variants"))
+    })
+
+    output$variant_table <- DT::renderDT({
+      v <- shown_variants()
+      shiny::validate(shiny::need(nrow(v) > 0, "Tick a variant in the legend to see it here."))
+      parts <- split(v$vh_cm_hr, factor(v$label, levels = unique(v$label)))
+      tab <- data.frame(
+        Variant = names(parts),
+        `With value (%)` = vapply(parts, function(p) round(100 * mean(!is.na(p)), 1), 1),
+        `Median Vh (cm/hr)` = vapply(parts, function(p) stats::median(p, na.rm = TRUE), 1),
+        `95th percentile (cm/hr)` = vapply(parts, function(p) {
+          unname(stats::quantile(p, 0.95, na.rm = TRUE, names = FALSE))
+        }, 1),
+        check.names = FALSE, stringsAsFactors = FALSE
+      )
+      rownames(tab) <- NULL
+      app_table(tab)
+    })
+
+    output$download_variants <- shiny::downloadHandler(
+      filename = function() {
+        paste0(project()$tree$tree_id %||% "tree", "_", input$variant_method, "_variants_",
+               input$variant_sensor %||% "outer", ".csv")
+      },
+      content = function(file) {
+        v <- shown_variants()
+        v$datetime <- format(v$datetime, "%Y-%m-%d %H:%M:%S")
+        v$label <- NULL
+        utils::write.csv(v, file, row.names = FALSE)
+      }
+    )
+
+    shiny::observeEvent(input$recreate_variants, {
+      v <- recreate_data(session, variants)
+      if (is.null(v)) return()
+      all_variants <- unique(v$variant)
+      shown <- all_variants[all_variants %in% shown_names(v)]
+      add_plot_command(session, "Velocity variants (Velocity page)", plot_command(
+        "plot_velocity_variants",
+        list(methods = variant_groups()[[input$variant_method]],
+             sensor = input$variant_sensor %||% "outer",
+             variants = if (length(shown) < length(all_variants)) shown)
       ))
     })
 
@@ -797,4 +924,101 @@ pulse_show_choices <- function(has_sg) {
   c("Pre-pulse baseline" = "baseline", "Heat pulse" = "pulse", "HRM window" = "hrm",
     "Peaks" = "peaks",
     if (has_sg) c("Peaks (SG)" = "peaks_sg"))
+}
+
+#' Methods offered for comparing variants
+#'
+#' @return Named character vector of select choices, keys of
+#'   `variant_groups()`.
+#' @keywords internal
+#' @noRd
+variant_method_choices <- function() {
+  c("Heat ratio (HRM)" = "HRM",
+    "Maximum heat ratio (MHR), smoothed and not" = "MHR",
+    "Tmax (Cohen and Kluitenberg), smoothed and not" = "Tmax")
+}
+
+#' The sapfluxr methods compared together
+#'
+#' @return Named list: for each choice of `variant_method_choices()`, its
+#'   methods.
+#' @keywords internal
+#' @noRd
+variant_groups <- function() {
+  list(HRM = "HRM",
+       MHR = c("MHR", "MHR_SG"),
+       Tmax = c("Tmax_Coh", "Tmax_Klu", "Tmax_Coh_SG", "Tmax_Klu_SG"))
+}
+
+#' Which traces are shown after a legend click
+#'
+#' @param ev A `plotly_restyle` event from `plotly_event()`: a list of the
+#'   changed attributes and the 0-based trace numbers.
+#' @param traces Names of the traces, in plot order.
+#' @param shown Names shown before the event, or `NULL` for all.
+#' @return Names shown after the event, or `NULL` when the event changed no
+#'   trace's visibility.
+#' @keywords internal
+#' @noRd
+legend_visibility <- function(ev, traces, shown = NULL) {
+  if (length(ev) < 2L || is.null(ev[[1]]$visible)) return(NULL)
+  idx <- as.integer(unlist(ev[[2]])) + 1L
+  vis <- rep_len(as.character(unlist(ev[[1]]$visible)), length(idx))
+  ok <- idx >= 1L & idx <= length(traces)
+  on <- stats::setNames(traces %in% (shown %||% traces), traces)
+  on[idx[ok]] <- tolower(vis[ok]) == "true"
+  traces[on]
+}
+
+#' Plot of velocity variants
+#'
+#' One line per variant, the one in use thicker.
+#'
+#' @param v Rows of `sapfluxr::velocity_variants()` for one sensor, with a
+#'   `label` column naming each variant for the legend.
+#' @param source plotly source id.
+#' @param filename File name for the camera button.
+#' @return A plotly object.
+#' @keywords internal
+#' @noRd
+variants_plotly <- function(v, source, filename = "variants") {
+  if (is.null(v) || nrow(v) == 0L || all(is.na(v$vh_cm_hr))) {
+    # Tmax, for one, has no solution when the peak comes later than heat
+    # conduction alone allows (x^2 < 4 k t), as at low flow.
+    p <- plotly::layout(
+      plotly::plotly_empty(type = "scatter", mode = "markers", source = source),
+      title = list(text = paste0(
+        "None of these variants gives a velocity for this sensor",
+        "<br><sup>Tmax has none when the peak comes too late for the probe ",
+        "spacing and thermal diffusivity</sup>"
+      ))
+    )
+    return(plotly::event_register(plotly_config(p, filename), "plotly_restyle"))
+  }
+  v <- v[order(v$datetime), , drop = FALSE]
+  labels <- unique(v$label)
+  colours <- stats::setNames(grDevices::hcl.colors(max(3L, length(labels)), "Dark 3"),
+                             NULL)[seq_along(labels)]
+  p <- plotly::plot_ly(source = source)
+  for (i in seq_along(labels)) {
+    sub <- v[v$label == labels[i], , drop = FALSE]
+    carried <- isTRUE(sub$in_use[1])
+    p <- plotly::add_trace(
+      p, x = format(sub$datetime, "%Y-%m-%d %H:%M:%S"), y = sub$vh_cm_hr,
+      type = "scattergl", mode = "lines", name = labels[i],
+      line = list(color = colours[i], width = if (carried) 3 else 1.2),
+      customdata = I(sub$pulse_id),
+      hovertemplate = paste0("<b>%{fullData.name}</b><br>%{x}<br>%{y:.2f} cm/hr",
+                             "<br>Pulse %{customdata}<extra></extra>")
+    )
+  }
+  p <- plotly::layout(
+    p,
+    xaxis = classic_axis(type = "date"),
+    yaxis = classic_axis("Heat velocity (cm/hr)", zeroline = TRUE,
+                         zerolinecolor = "#BFBFBF", zerolinewidth = 1),
+    # Up to 12 variants: below the plot, so the plot keeps its width.
+    legend = list(orientation = "h", y = -0.18, yanchor = "top")
+  )
+  plotly::event_register(plotly_config(p, filename), "plotly_restyle")
 }

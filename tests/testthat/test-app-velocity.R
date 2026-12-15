@@ -103,19 +103,19 @@ test_that("the velocity page starts at the settings and follows the chosen pulse
 
     # Left at the settings, nothing is passed; a changed baseline is.
     session$setInputs(methods = c("HRM", "MHR"), baseline = "mean_30s", smoothing = "none",
-                      fill_missing = TRUE, k = NA, probe_spacing = NA, run = 1)
+                      k = NA, probe_spacing = NA, run = 1)
     expect_null(step_args(project(), "calc_velocity")$baseline)
     session$setInputs(baseline = "mean_3s", run = 2)
     expect_identical(step_args(project(), "calc_velocity")$baseline, "mean_3s")
 
     # The HRM options follow the settings too; only a change is passed.
     expect_identical(settings()$hrm_timing, "pulse_end")
-    expect_identical(settings()$hrm_averaging, "ratio_of_means")
+    expect_identical(settings()$hrm_averaging, "mean_of_ratios")
     expect_null(step_args(project(), "calc_velocity")$hrm_averaging)
-    session$setInputs(hrm_timing = "pulse_start", hrm_averaging = "mean_of_ratios", run = 3)
+    session$setInputs(hrm_timing = "pulse_start", hrm_averaging = "ratio_of_means", run = 3)
     expect_identical(step_args(project(), "calc_velocity")$hrm_timing, "pulse_start")
-    expect_identical(step_args(project(), "calc_velocity")$hrm_averaging, "mean_of_ratios")
-    session$setInputs(hrm_timing = "pulse_end", hrm_averaging = "ratio_of_means", run = 4)
+    expect_identical(step_args(project(), "calc_velocity")$hrm_averaging, "ratio_of_means")
+    session$setInputs(hrm_timing = "pulse_end", hrm_averaging = "mean_of_ratios", run = 4)
     expect_null(step_args(project(), "calc_velocity")$hrm_timing)
 
     # The picker lists every pulse by time; choosing one shows its trace with
@@ -208,4 +208,58 @@ test_that("the velocity page starts at the settings and follows the chosen pulse
     expect_match(pl$title$text, paste0("pulse ", tab$pulse_id[40]), fixed = TRUE)
     expect_true(pl$yaxis$showline)
   })
+})
+
+test_that("the velocity page compares every variant of a method", {
+  skip_on_cran()
+  x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
+                         wood = "eucalyptus", site = list(tz = "UTC"))
+  project <- shiny::reactiveVal(x)
+  shiny::testServer(mod_velocity_server, args = list(
+    project = project, status = shiny::reactive(sapfluxr::pipeline_status(project()))
+  ), {
+    expect_identical(output$has_variants, "no")
+    session$setInputs(methods = c("HRM", "MHR"), baseline = "mean_3s", smoothing = "none",
+                      k = NA, probe_spacing = NA, run = 1)
+    expect_identical(output$has_variants, "yes")
+
+    session$setInputs(variant_method = "HRM", variant_sensor = "inner")
+    v <- variants()
+    expect_true(all(v$sensor_position == "inner"))
+    expect_length(unique(v$variant), 12L)
+    carried <- unique(v$label[v$in_use])
+    expect_identical(carried, "HRM (Burgess), from end of pulse (ICT), 3 s mean (in use)")
+    # The variant in use is the analysis's own velocity.
+    own <- sapfluxr::velocity(project())
+    own <- own[own$method == "HRM" & own$sensor_position == "inner" &
+                 !is.na(own$prepulse_temp_c), ]
+    expect_equal(v$vh_cm_hr[v$label == carried], own$vh_raw_cm_hr)
+    expect_identical(nrow(shown_variants()), nrow(v))
+
+    session$setInputs(variant_method = "MHR")
+    expect_setequal(unique(variants()$method), c("MHR", "MHR_SG"))
+    expect_length(unique(variants()$variant), 6L)
+    session$setInputs(variant_method = "Tmax")
+    expect_setequal(unique(variants()$variant),
+                    c("Tmax (Cohen)", "Tmax (Kluitenberg)", "Tmax (Cohen), smoothed",
+                      "Tmax (Kluitenberg), smoothed"))
+    p <- variants_plotly(variants(), source = "v")
+    expect_s3_class(p, "plotly")
+    expect_length(plotly::plotly_build(p)$x$data, 4L)
+  })
+})
+
+test_that("legend clicks decide which variants are shown", {
+  traces <- c("a", "b", "c")
+  # One click hides one trace.
+  expect_identical(legend_visibility(list(list(visible = "legendonly"), 1L), traces),
+                   c("a", "c"))
+  # A second click shows it again.
+  expect_identical(legend_visibility(list(list(visible = TRUE), 1L), traces, c("a", "c")),
+                   traces)
+  # A double-click sets every trace.
+  ev <- list(list(visible = c("legendonly", "TRUE", "legendonly")), 0:2)
+  expect_identical(legend_visibility(ev, traces), "b")
+  # Other restyles change nothing.
+  expect_null(legend_visibility(list(list(opacity = 0.5), 0L), traces))
 })

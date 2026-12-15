@@ -261,8 +261,10 @@ mod_zero_flow_ui <- function(id) {
         solidHeader = TRUE,
         plot_controls(elements = plot_elements_input(ns("plot_elements"))),
         plotly::plotlyOutput(ns("zero_flow_plot"), height = "460px"),
+        plot_download(ns("download_zero_flow"), ns("recreate_zero_flow")),
         help_text(
-          "Drag to zoom and double-click to zoom out. Sources ticked on the left",
+          "Drag to zoom and double-click to zoom out. Click Zero-flow day or",
+          "Candidate in the legend to hide or show those points. Sources ticked on the left",
           "are drawn on the right-hand axes with their zeros level with the",
           "velocity's zero; while they are shown, zooming is in time only. Click",
           "a candidate day's point to use it or leave it out."
@@ -711,6 +713,60 @@ mod_zero_flow_server <- function(id, project, status) {
       )
       p <- apply_plot_elements(p, input$plot_elements)
       apply_time_zoom(p, time_zoom$range())
+    })
+
+    # The velocity behind the plot, with the days shown on it.
+    zero_flow_data <- shiny::reactive({
+      x <- project()
+      shiny::req(x)
+      ref <- zero_flow_reference(x)
+      shiny::validate(shiny::need(!is.null(ref), "Calculate velocities to see this plot."))
+      d <- data.frame(datetime = ref$series$datetime, method = ref$method,
+                      sensor_position = ref$sensor_position, vh_cm_hr = ref$series$value,
+                      stringsAsFactors = FALSE)
+      cd <- candidates()
+      days <- if (!is.null(cd)) {
+        now <- chosen()
+        tab <- cd$table
+        tab$chosen <- if (length(now) == nrow(tab)) now else tab$chosen
+        tab
+      } else if (!is.null(x$zero_flow) && !is.null(x$zero_flow$anchors)) {
+        a <- x$zero_flow$anchors
+        a$chosen <- rep(TRUE, nrow(a))
+        a
+      }
+      d$point <- ""
+      if (!is.null(days) && nrow(days) > 0L && "timestamp" %in% names(days)) {
+        hit <- match(format(days$timestamp, "%Y-%m-%d %H:%M:%S"),
+                     format(d$datetime, "%Y-%m-%d %H:%M:%S"))
+        ok <- !is.na(hit)
+        d$point[hit[ok]] <- ifelse(days$chosen[ok], "zero-flow day", "candidate, not used")
+      }
+      d
+    })
+
+    output$download_zero_flow <- shiny::downloadHandler(
+      filename = function() paste0(project()$tree$tree_id %||% "tree", "_zero_flow.csv"),
+      content = function(file) {
+        d <- zero_flow_data()
+        d$datetime <- format(d$datetime, "%Y-%m-%d %H:%M:%S")
+        utils::write.csv(d, file, row.names = FALSE)
+      }
+    )
+
+    shiny::observeEvent(input$recreate_zero_flow, {
+      d <- recreate_data(session, zero_flow_data)
+      if (is.null(d)) return()
+      x <- project()
+      if (is.null(x$zero_flow)) {
+        notify(paste("plot_zero_flow() draws the zero-flow days in the analysis: use the",
+                     "chosen days first."), "warning")
+        return()
+      }
+      add_plot_command(session, "Zero flow (Zero flow detection page)", plot_command(
+        "plot_zero_flow", elements = input$plot_elements,
+        window = plot_window_code(session, d$datetime)
+      ))
     })
 
     output$breaks_text <- shiny::renderUI({

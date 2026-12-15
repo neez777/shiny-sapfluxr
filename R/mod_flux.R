@@ -102,29 +102,16 @@ mod_flux_ui <- function(id) {
           label_help("Sapwood thickness (cm)", "From the cambium (inner bark) to the sapwood-heartwood boundary; bark not included."),
           value = NA, min = 0
         ),
-        shiny::actionButton(
-          ns("run_integrate"),
-          "Integrate",
-          icon = shiny::icon("play"),
-          class = "btn-primary"
-        )
-      ),
-      shinydashboard::box(
-        width = NULL,
-        title = "3. Totals",
-        status = "primary",
-        solidHeader = TRUE,
-        shiny::checkboxGroupInput(
-          ns("periods"),
-          "Periods",
-          choices = c("Daily" = "daily", "Hourly" = "hourly"),
-          selected = c("daily", "hourly")
-        ),
         shiny::numericInput(
           ns("min_completeness"),
           label_help(
-            "Minimum completeness (0-1)",
-            "Totals for periods with a smaller share of their readings than this are set to missing. 0 (the default) keeps every period; 0.9 keeps periods with at least 90% of their readings."
+            "Minimum completeness of totals (0-1)",
+            paste(
+              "Integrate also totals the flow for each hour and day. Totals for",
+              "periods with a smaller share of their readings than this are set to",
+              "missing. 0 (the default) keeps every period; 0.9 keeps periods with",
+              "at least 90% of their readings."
+            )
           ),
           value = 0,
           min = 0,
@@ -132,18 +119,18 @@ mod_flux_ui <- function(id) {
           step = 0.05
         ),
         shiny::actionButton(
-          ns("run_aggregate"),
-          "Total",
+          ns("run_integrate"),
+          "Integrate",
           icon = shiny::icon("play"),
           class = "btn-primary"
-        )
+        ),
+        help_text("Hourly and daily totals are calculated with the whole-tree flow.")
       )
     ),
     shiny::column(
       8,
       shiny::uiOutput(ns("banner_density")),
       shiny::uiOutput(ns("banner_integrate")),
-      shiny::uiOutput(ns("banner_aggregate")),
       shinydashboard::box(
         width = NULL,
         title = "Water use",
@@ -215,9 +202,6 @@ mod_flux_server <- function(id, project, status) {
     )
     output$banner_integrate <- shiny::renderUI(
       step_banner(step_state(status(), "integrate_flux"), "Radial integration")
-    )
-    output$banner_aggregate <- shiny::renderUI(
-      step_banner(step_state(status(), "aggregate_flux"), "Aggregation")
     )
 
     # sDMA, when applied, is listed first and is the only method ticked to
@@ -303,21 +287,14 @@ mod_flux_server <- function(id, project, status) {
         methods = selected_methods,
         geometry = geometry
       )
-      run_step(project, "integrate_flux", args, label = "Radial integration")
-    })
-
-    shiny::observeEvent(input$run_aggregate, {
-      selected_periods <- input$periods
-      if (length(selected_periods) == 0L) {
-        notify("Select at least one period to total.", type = "warning")
-        return()
-      }
-
-      args <- list(
-        periods = selected_periods,
-        min_completeness = setting_arg(input$min_completeness, 0)
-      )
-      run_step(project, "aggregate_flux", args, label = "Aggregation")
+      # The hourly and daily totals follow from the whole-tree flow, so they
+      # are calculated with it: both steps are recorded, and the script
+      # repeats them.
+      totals <- list(min_completeness = setting_arg(input$min_completeness, 0))
+      run_step(project, "integrate_flux", args, label = "Radial integration",
+               then = function() {
+                 run_step(project, "aggregate_flux", totals, label = "Hourly and daily totals")
+               })
     })
 
     # Methods to show: those with water use, all ticked when they change.

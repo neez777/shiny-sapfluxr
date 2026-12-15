@@ -50,7 +50,7 @@ test_that("the example analysis runs through every page", {
     expect_identical(status()$done, rep(FALSE, nrow(status())))
 
     session$setInputs(`velocity-methods` = c("HRM", "MHR"), `velocity-smoothing` = "none",
-                      `velocity-fill_missing` = TRUE, `velocity-run` = 1)
+                      `velocity-run` = 1)
     # Two methods from raw traces: calibration and sDMA apply.
     expect_identical(skipped_tabs(project()), character())
     expect_identical(output$`calibration-applies`, "yes")
@@ -73,9 +73,10 @@ test_that("the example analysis runs through every page", {
     session$setInputs(`sdma-run` = 1)
     session$setInputs(`water_use-temperature` = "constant", `water_use-run_density` = 1)
     session$setInputs(`water_use-method` = "linear_decay", `water_use-sensors` = c("outer", "inner"),
-                      `water_use-methods` = c("sDMA", "HRM", "MHR"), `water_use-run_integrate` = 1)
-    session$setInputs(`water_use-periods` = c("daily", "hourly"),
-                      `water_use-min_completeness` = 0, `water_use-run_aggregate` = 1)
+                      `water_use-methods` = c("sDMA", "HRM", "MHR"),
+                      `water_use-min_completeness` = 0, `water_use-run_integrate` = 1)
+    # Integrate also totals the flow for each hour and day.
+    expect_true(status()$done[status()$step == "aggregate_flux"])
     # Values left at the settings stay out of the step calls (and the script).
     expect_null(step_args(project(), "find_zero_flow")$predawn_window)
     expect_null(step_args(project(), "find_zero_flow")$min_segment_days)

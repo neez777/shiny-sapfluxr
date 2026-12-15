@@ -212,3 +212,25 @@ test_that("wound_coefficients_label() names the source, spacing and needles", {
     "Coefficients: user-supplied table."
   )
 })
+
+test_that("the longest common period skips days flagged as likely not usable", {
+  t <- as.POSIXct("2024-11-01 00:00", tz = "UTC") + seq(0, 6 * 86400 - 900, by = 900)
+  dendro <- data.frame(datetime = t, value = 1, quality_flag = "OK",
+                       flag_reason = NA_character_)
+  # Days 1 and 2 are settling in; day 4 is flagged too.
+  day <- as.Date(t, tz = "UTC")
+  bad <- day %in% as.Date(c("2024-11-01", "2024-11-02", "2024-11-04"))
+  dendro$quality_flag[bad] <- "SUSPECT"
+  dendro$flag_reason[bad] <- "settling in"
+  weather <- data.frame(datetime = t, temp = 20)
+  sources <- shiny::reactiveVal(list(heat_pulse = NULL, weather = weather,
+                                     dendrometer = dendro, soil_moisture = NULL))
+  shiny::testServer(mod_trim_server, args = list(
+    sources = sources, site = shiny::reactive(list(tz = "UTC"))
+  ), {
+    session$setInputs(min_complete = 90, skip_incomplete = FALSE)
+    expect_equal(common_days(), as.Date(c("2024-11-03", "2024-11-05", "2024-11-06")))
+    session$setInputs(select_common = 1)
+    expect_equal(period(), as.Date(c("2024-11-05", "2024-11-06")))
+  })
+})

@@ -94,7 +94,8 @@ test_that("the corrections plot shows each stage once, with the page's step in f
   for (mod in list(mod_spacing_server, mod_wound_server, mod_calibration_server,
                    mod_sdma_server)) {
     shiny::testServer(mod, args = list(project = project, status = status), {
-      session$setInputs(stages = c("Spacing corrected", "Wound corrected"))
+      session$setInputs(stages = c("Spacing corrected", "Wound corrected"),
+                        plot_methods = "MHR", plot_show = c("sdma", "hrm"))
       expect_match(output$plot, "Heat velocity|Corrected HRM")
     })
   }
@@ -261,6 +262,18 @@ test_that("the sDMA line is coloured by the method each reading came from", {
   b <- plotly::plotly_build(sdma_plotly(d))
   expect_false("sDMA from MHR" %in% trace_names(b))
 
+  # "Methods to show" picks what is drawn, so HRM can be compared with sDMA.
+  b <- plotly::plotly_build(sdma_plotly(d, show = "sdma"))
+  expect_identical(unique(trace_names(b)), "sDMA from HRM")
+  b <- plotly::plotly_build(sdma_plotly(d, show = c("sdma", "hrm")))
+  expect_setequal(unique(trace_names(b)), c("sDMA from HRM", "HRM, corrected"))
+  expect_true(all(vapply(b$x$data, function(t) !identical(t$visible, "legendonly"), logical(1))))
+  b <- plotly::plotly_build(sdma_plotly(d, show = "hrm"))
+  expect_identical(unique(trace_names(b)), "HRM, corrected")
+  expect_identical(sdma_show_choices("MHR"),
+                   c("sDMA" = "sdma", "HRM, corrected" = "hrm", "MHR, calibrated" = "secondary"))
+  expect_identical(unname(sdma_show_choices(NA_character_)), c("sdma", "hrm"))
+
   # Sensors together: one panel, inner dotted.
   d2 <- rbind(d, transform(d, sensor_position = "inner"))
   attr(d2, "secondary") <- "MHR"
@@ -346,4 +359,15 @@ test_that("the Explore figures draw from the most processed sap flow", {
     expect_match(output$pulse_window_ui$html, "pulse_window_plot")
     expect_true(nzchar(output$pulse_window_plot$src))
   })
+})
+
+test_that("a sensor panel with nothing to draw raises no axis warning", {
+  t <- as.POSIXct("2024-11-01", tz = "Australia/Perth") + 0:47 * 1800
+  # MHR calibrated for the outer sensor only, and only MHR shown.
+  d <- data.frame(datetime = rep(t, 2), sensor_position = rep(c("outer", "inner"), each = 48),
+                  hrm = 1, secondary = c(rep(2, 48), rep(NA, 48)), sdma = 1, source = "HRM")
+  attr(d, "secondary") <- "MHR"
+  expect_no_warning(b <- plotly::plotly_build(sdma_plotly(d, show = "secondary")))
+  expect_identical(unique(trace_names(b)[nzchar(trace_names(b))]), "MHR, calibrated")
+  expect_no_warning(plotly::plotly_build(sdma_plotly(d, show = "secondary", layout = "inner")))
 })

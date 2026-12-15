@@ -95,7 +95,7 @@ shot("heat-pulse")
 ### Weather, dendrometer and soil moisture
 
 These are optional. Weather (for vapour pressure deficit), stem radius and soil
-moisture records help find nights when sap flow is zero (see **Zero flow**
+moisture records help find nights when sap flow is zero (see **Zero flow detection**
 below). Each gets its own clock check.
 
 ### Trim days
@@ -165,19 +165,21 @@ drift.
 (2001) and later built into ICT International's loggers and Sap Flow Tool,
 which differ from the paper in two details:
 
-- *Timing*: ICT counts the 60 to 100 s window from the **end** of the heat
-  pulse; the paper's wording counts from its **start**.
+- *Timing*: ICT counts the 60 to 100 s window from the end of the heat pulse
+  (**From end of pulse (ICT)**); the paper's wording counts from its start
+  (**From start of pulse (Burgess)**).
 - *Averaging*: ICT averages the downstream and upstream temperature rises over
-  the window and then takes one ratio (**ratio of the mean rises**); the paper
-  takes the ratio at each reading and averages those (**mean of the ratios**).
+  the window and then takes one ratio (**HRM (ICT)**); the paper takes the
+  ratio at each reading and averages those (**HRM (Burgess)**).
 
-The defaults follow ICT, so the app reproduces Sap Flow Tool's velocities.
-Averaging the rises first is steadier when the upstream rise is small, because
-a few noisy readings cannot dominate. The two averages differ by a few per
-cent, in either direction depending on how the ratio changes across the
-window, and the two timing choices shift velocity the other way. Choose both
-Burgess options to reproduce software or spreadsheets that follow the paper as
-written. The sapfluxr article *Velocity methods* explains the difference in
+The defaults take the window from the end of the pulse, as ICT does, and the
+paper's averaging, **HRM (Burgess)**. Choose **HRM (ICT)** as well to
+reproduce Sap Flow Tool's velocities, or both Burgess options to reproduce
+software or spreadsheets that follow the paper as written. Averaging the rises
+first is steadier when the upstream rise is small, because a few noisy
+readings cannot dominate. The two averages differ by a few per cent, in either
+direction depending on how the ratio changes across the window, and the two
+timing choices shift velocity the other way. The sapfluxr article *Velocity methods* explains the difference in
 full.
 
 **Smoothing.** Savitzky-Golay smoothing helps the peak-based methods (MHR and
@@ -185,6 +187,16 @@ Tmax) on noisy records, by fitting a curve through the readings so the peak
 can fall between samples. The smoothed methods are added alongside the
 unsmoothed ones so the two can be compared. HRM already averages over 40 s
 and is not smoothed.
+
+**Comparing the options.** Calculating takes a second or two, even for a year
+of readings. Once calculated, open **Compare variants** to plot every variant
+of HRM (each averaging, timing and baseline), of MHR (each baseline, smoothed
+and not) or of Tmax (Cohen and Kluitenberg, smoothed and not) side by side,
+with the one in use drawn thicker. Click a variant in the legend to hide it, or
+double-click to show it alone: the table of medians, the data download and
+**Recreate in R** follow what is shown. To use another variant, choose it in
+Settings and calculate again. Pulses missing from the record always get a row, flagged
+`missing_pulse`, so the gaps show and can be filled on the Quality page.
 
 ```{r}
 shot("velocity-settings")
@@ -217,7 +229,7 @@ the buttons says how many readings were filled and how many were left empty.
 shot("quality")
 ```
 
-### Zero flow
+### Zero flow detection
 
 At zero sap flow, a perfectly installed probe would read zero. In practice the
 needles are never exactly where they should be, so the velocity at zero flow
@@ -234,6 +246,10 @@ records:
   rain.
 - **Cut stem**: the offset after the stem was cut below the sensor at the end of
   the deployment.
+
+On the plot, filled points are the zero-flow days and open points the
+candidates left out; click a point to use or leave out its day, and click the
+legend to hide or show either kind.
 
 ```{r}
 shot("zero-flow")
@@ -270,7 +286,9 @@ methods do better. **Calibration** fits each other method to HRM where both
 are reliable, so they agree. **sDMA** then uses HRM below a Péclet number
 threshold (the point where heat is carried by the sap faster than it spreads
 by conduction) and the calibrated method above it. These pages only apply
-when more than one method was calculated from raw traces.
+when more than one method was calculated from raw traces. Tick the methods to
+show on each plot: on the sDMA page, corrected HRM and the calibrated method
+can be drawn with the combined velocity to compare.
 
 ```{r}
 shot("calibration")
@@ -279,7 +297,7 @@ shot("sdma")
 
 ### Water use
 
-Three steps, in order:
+Two steps, in order:
 
 1. **Sap flux density.** Converts heat velocity to sap flux density using the
    wood properties. The conversion depends slightly on wood temperature, which
@@ -290,9 +308,10 @@ Three steps, in order:
    falls to zero across it, as sap velocity usually declines with depth.
    **Constant velocity** carries the deepest sensor's velocity to the
    heartwood, as Sap Flow Tool does; use it to compare totals with Sap Flow
-   Tool. The two agree when the sensors reach the whole sapwood.
-3. **Totals.** Sums flow into daily and hourly totals. Days with too few
-   pulses are left out rather than under-counted.
+   Tool. The two agree when the sensors reach the whole sapwood. The flow is
+   totalled for each hour and day at the same time; set a minimum
+   completeness to leave out hours and days with too few readings rather than
+   under-count them.
 
 ```{r}
 shot("water-use-settings")

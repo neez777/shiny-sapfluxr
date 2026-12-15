@@ -216,6 +216,28 @@ plot_sensor_label <- function(s) {
   paste0(toupper(substr(s, 1L, 1L)), substr(s, 2L, nchar(s)), " sensor")
 }
 
+#' Give a time panel with nothing to draw an empty trace
+#'
+#' A panel with no traces gets a default one from plotly with no x values.
+#' Stacked on a shared time axis, whose other traces have time strings as x,
+#' plotly then warns that it "can't display both discrete & non-discrete data
+#' on same axis". This happens when a sensor has no values for what is shown,
+#' such as a method calibrated for one sensor only.
+#'
+#' @param p A plotly object.
+#' @return `p`, with a hidden one-point line on the time axis when it has
+#'   no traces.
+#' @keywords internal
+#' @noRd
+fill_empty_panel <- function(p) {
+  typed <- vapply(p$x$attrs, function(a) !is.null(a$type), logical(1))
+  if (any(typed)) return(p)
+  # One hidden point with a blank time: plotly drops an empty or missing x
+  # (with its row), which would warn the same.
+  plotly::add_trace(p, x = "", y = 0, type = "scatter", mode = "lines",
+                    visible = FALSE, showlegend = FALSE, hoverinfo = "skip")
+}
+
 #' Stack one panel per sensor with a shared time axis
 #'
 #' @param panels List of plotly objects, one per sensor.
@@ -319,7 +341,9 @@ plot_sensors_input <- function(id, selected = "separate") {
 #' @keywords internal
 #' @noRd
 build_sensor_panels <- function(lay, build_panel) {
-  panels <- lapply(lay$panels, build_panel, together = lay$together)
+  panels <- lapply(lay$panels, function(sensors) {
+    fill_empty_panel(build_panel(sensors, together = lay$together))
+  })
   if (lay$together) return(list(p = panels[[1L]], annotations = list()))
   stack_sensor_panels(panels, vapply(lay$panels, `[`, character(1), 1L))
 }
@@ -758,24 +782,41 @@ sdma_plot_series <- function(x) {
   out
 }
 
+#' The choices for "Methods to show" on the sDMA plot
+#'
+#' @param secondary The calibrated secondary method, or `NULL`/`NA`.
+#' @return Named character vector of `"sdma"`, `"hrm"` and, with a secondary
+#'   method, `"secondary"`.
+#' @keywords internal
+#' @noRd
+sdma_show_choices <- function(secondary = NULL) {
+  out <- c("sDMA" = "sdma", "HRM, corrected" = "hrm")
+  if (length(secondary) == 1L && !is.na(secondary)) {
+    out <- c(out, stats::setNames("secondary", paste0(secondary, ", calibrated")))
+  }
+  out
+}
+
 #' Build an interactive plot of the sDMA velocity
 #'
 #' The combined sDMA velocity as one line per sensor, coloured by the method
 #' each reading was taken from (HRM in its colour, the secondary method in
 #' its), so the switching shows along the diurnal cycle. Corrected HRM and
-#' the calibrated secondary method start hidden and can be ticked on to
-#' compare.
+#' the calibrated secondary method can be drawn with it to compare (`show`).
 #'
 #' @param d Data frame from `sdma_plot_series()`.
 #' @param layout `"separate"`, `"together"`, `"outer"` or `"inner"`.
 #' @param source Plotly event source.
 #' @param filename PNG export filename.
 #' @param uirevision Zoom is kept across redraws while this stays the same.
+#' @param show What to draw: `"sdma"` (the combined velocity, coloured by the
+#'   method each reading is taken from), `"hrm"` (HRM as it was before sDMA)
+#'   and `"secondary"` (the calibrated secondary method).
 #' @return A plotly object.
 #' @keywords internal
 #' @noRd
 sdma_plotly <- function(d, layout = "separate", source = "sdma", filename = "sdma",
-                        uirevision = "sdma") {
+                        uirevision = "sdma", show = c("sdma", "hrm", "secondary")) {
   if (!is.data.frame(d) || nrow(d) == 0L) {
     return(empty_plotly("No sDMA velocities to show", filename))
   }
@@ -786,13 +827,13 @@ sdma_plotly <- function(d, layout = "separate", source = "sdma", filename = "sdm
   colours <- method_colours(c("HRM", secondary))
   shown <- character(0)
 
-  add_series <- function(p_i, x, y, name, line = NULL, visible = TRUE) {
+  add_series <- function(p_i, x, y, name, line = NULL, opacity = 1) {
     show <- !(name %in% shown)
     if (show) shown <<- c(shown, name)
     plotly::add_trace(
       p_i, x = x, y = y,
       type = "scattergl", mode = "lines", connectgaps = FALSE,
-      name = name, legendgroup = name, showlegend = show, visible = visible,
+      name = name, legendgroup = name, showlegend = show, opacity = opacity,
       line = line,
       hovertemplate = paste0("<b>", name, "</b><br>%{x}<br>%{y:.2f} cm/hr<extra></extra>")
     )
@@ -804,16 +845,21 @@ sdma_plotly <- function(d, layout = "separate", source = "sdma", filename = "sdm
       sub <- d[d$sensor_position == s, , drop = FALSE]
       dash <- if (together && identical(s, "inner")) "dot" else "solid"
       suffix <- if (together) paste0(" (", s, ")") else ""
-      p_i <- add_series(p_i, sub$x_time, sub$hrm, paste0("HRM, corrected", suffix),
-                        line = list(color = unname(colours[["HRM"]]), width = 1, dash = dash),
-                        visible = "legendonly")
-      if (any(!is.na(sub$secondary))) {
+      # The velocities compared with sDMA are drawn under it, HRM in grey
+      # and the secondary method faded, so they stand apart from the sDMA
+      # line taken from them.
+      if ("hrm" %in% show) {
+        p_i <- add_series(p_i, sub$x_time, sub$hrm, paste0("HRM, corrected", suffix),
+                          line = list(color = "#9E9E9E", width = 1, dash = dash))
+      }
+      if ("secondary" %in% show && any(!is.na(sub$secondary))) {
         p_i <- add_series(p_i, sub$x_time, sub$secondary,
                           paste0(secondary, ", calibrated", suffix),
                           line = list(color = unname(colours[[secondary]]), width = 1,
                                       dash = dash),
-                          visible = "legendonly")
+                          opacity = 0.5)
       }
+      if (!"sdma" %in% show) next
       # One trace per source; the readings either side of a switch are kept in
       # both so the combined line has no gaps.
       src <- ifelse(sub$source %in% secondary, secondary, "HRM")

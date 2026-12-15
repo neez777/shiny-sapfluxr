@@ -93,7 +93,7 @@ test_that("the analysis follows the inputs until a step has run", {
     expect_false(analysis$stale())
 
     session$setInputs(`velocity-methods` = "HRM", `velocity-smoothing` = "none",
-                      `velocity-fill_missing` = TRUE, `velocity-run` = 1)
+                      `velocity-run` = 1)
     expect_identical(analysis_steps_run(project()), 1L)
 
     # After a step, a change marks it out of date and leaves it alone.

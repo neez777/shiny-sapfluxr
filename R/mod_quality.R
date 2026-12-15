@@ -32,7 +32,9 @@ mod_quality_ui <- function(id) {
         ),
         setting_numeric(
           ns("max_change"), "Largest step change (cm/hr)",
-          "A change larger than this from the previous pulse is flagged SUSPECT as a rapid change.",
+          paste("A change larger than this from one pulse to the next is flagged SUSPECT as a",
+                "rapid change. Across missing or flagged pulses the change is spread over the",
+                "pulses it spans, so a gap of one pulse allows twice this."),
           min = 0
         ),
         shiny::checkboxInput(

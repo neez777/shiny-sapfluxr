@@ -48,6 +48,49 @@ tagged `legacy-app-0.6.0`.
   loaded. Before, sap flow and VPD were always ticked, so the step failed when
   no weather data was loaded. The ticks change only when the data does, so
   sources unticked by hand stay unticked as later steps run.
+* The Velocity page calculates in a second or two, even for a year of 1 Hz
+  traces (27 s before).
+* HRM uses the paper's averaging, HRM (Burgess), by default, with the window
+  still from the end of the pulse (ICT). Choose HRM (ICT) to reproduce Sap
+  Flow Tool.
+* The Zero flow page is now "Zero flow detection". Its plot has Data (CSV)
+  and Recreate in R buttons, and its zero-flow days are drawn last, with
+  WebGL, so a long velocity record no longer covers them. Click Zero-flow
+  day or Candidate in the legend to hide or show them.
+* The Calibration plot has "Methods to show", and Data (CSV) and Recreate in
+  R buttons.
+* The sDMA plot's "Methods to show" draws corrected HRM and the calibrated
+  method with the combined velocity to compare, and the plot has Data (CSV)
+  and Recreate in R buttons.
+* Water use: Integrate also totals the flow for each hour and day, so the
+  separate Totals box is gone; its minimum completeness setting is now in
+  the Whole-tree flow box.
+* The changepoint penalty AIC no longer gives an error.
+* A plot of one panel per sensor no longer warns "Can't display both discrete
+  & non-discrete data on same axis" when a sensor has nothing to draw, such as
+  a method calibrated for one sensor only.
+* A gap left by a removed outlier is filled when the step across it is
+  within the largest step change for each reading (see sapfluxr's NEWS).
+* A new Compare variants box on the Velocity page, collapsed until opened,
+  plots every variant of HRM, of MHR (smoothed and not together) or of Tmax
+  (Cohen and Kluitenberg, smoothed and not) side by side
+  (sapfluxr's `velocity_variants()`), with the one in use drawn thicker. Its
+  table of medians, data download and Recreate in R button
+  (`plot_velocity_variants()`) follow the variants ticked in the legend.
+* The Heat pulse data page's summary plots each thermistor's mean temperature,
+  pulse by pulse (sapfluxr's `plot_pulse_temperatures()`), so a failed or
+  loose thermistor shows at a glance, with Data (CSV) and Recreate in R
+  buttons.
+* On the Trim days page, days the dendrometer's sensor checks flag as likely
+  not usable (settling in, not responding) are no longer counted as shared by
+  every source, so "Longest period every source shares", the All sources row
+  and "keep only days when every source is complete" skip them.
+* The HRM options are named after their sources: the averaging is
+  HRM (Burgess) (mean of the ratios) or HRM (ICT) (ratio of the mean rises),
+  and the window is counted from start of pulse (Burgess) or from end of
+  pulse (ICT).
+* The "Add rows for missing pulses" box is gone: missing pulses always get a
+  row, flagged `missing_pulse`.
 * Gap filling on the Quality page:
   * The readings to replace are the ones found in the analysis, each with its
     count: empty readings, outliers, rapid changes, illogical values, and

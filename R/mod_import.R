@@ -611,7 +611,20 @@ mod_import_ui <- function(id, kind) {
 
   summary_box <- shinydashboard::box(
     width = NULL, title = "Summary", status = "info", solidHeader = TRUE,
-    shiny::verbatimTextOutput(ns("summary"))
+    shiny::verbatimTextOutput(ns("summary")),
+    if (kind == "heat_pulse") {
+      shiny::conditionalPanel(
+        condition = "output.has_temperatures == 'yes'",
+        ns = ns,
+        shiny::plotOutput(ns("temperature_plot"), height = "300px"),
+        plot_download(ns("download_temperatures"), ns("recreate_temperatures")),
+        help_text(
+          "Each thermistor's mean temperature, pulse by pulse. The four normally",
+          "track each other within a degree or two. One far from the others, flat",
+          "or drifting away has likely failed or lost contact with the wood."
+        )
+      )
+    }
   )
 
   cleaning_box <- if (kind == "dendrometer") {
@@ -1251,6 +1264,38 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       now <- if (length(keep)) keep else NULL
       if (!identical(format(now), format(kept_jumps()))) kept_jumps(now)
     }, ignoreNULL = FALSE, ignoreInit = TRUE)
+
+    # Raw temperatures at a glance (heat pulse data) -------------------------
+    temperatures <- shiny::reactive({
+      shiny::req(is_hp, identical(source_kind(), "pulses"))
+      d <- clock$aligned()
+      shiny::req(d)
+      sapfluxr::pulse_temperatures(d)
+    })
+    output$has_temperatures <- shiny::renderText({
+      ok <- is_hp && identical(source_kind(), "pulses") && !is.null(clock$aligned())
+      if (ok) "yes" else "no"
+    })
+    shiny::outputOptions(output, "has_temperatures", suspendWhenHidden = FALSE)
+    output$temperature_plot <- shiny::renderPlot({
+      d <- clock$aligned()
+      shiny::req(is_hp, identical(source_kind(), "pulses"), d)
+      sapfluxr::plot_pulse_temperatures(d)
+    }, res = 96)
+    output$download_temperatures <- shiny::downloadHandler(
+      filename = function() "thermistor_temperatures.csv",
+      content = function(file) {
+        d <- temperatures()
+        d$datetime <- format(d$datetime, "%Y-%m-%d %H:%M:%S")
+        utils::write.csv(d, file, row.names = FALSE)
+      }
+    )
+    shiny::observeEvent(input$recreate_temperatures, {
+      d <- recreate_data(session, temperatures)
+      if (is.null(d)) return()
+      add_plot_command(session, "Thermistor temperatures (Heat pulse data page)",
+                       plot_command("plot_pulse_temperatures"))
+    })
 
     output$summary <- shiny::renderText({
       shiny::req(raw())

@@ -312,7 +312,12 @@ mod_trim_server <- function(id, sources, site) {
         notify(result$error, "error")
         return(as.Date(character(0)))
       }
-      result$value
+      # A day flagged as likely not usable (the dendrometer's sensor checks)
+      # is not one every source shares, however complete it is.
+      fl <- tryCatch(flagged(), error = function(e) NULL)
+      d <- result$value
+      if (!is.null(fl) && nrow(fl) > 0L) d <- d[!d %in% fl$date]
+      d
     })
 
     # New or realigned data (a new file, site or clock offset): the trimmed
@@ -375,7 +380,8 @@ mod_trim_server <- function(id, sources, site) {
       d <- common_days()
       if (length(d) == 0L) {
         notify(
-          "No day has every source complete. Lower the threshold, or choose the period by hand.",
+          paste("No day has every source complete and unflagged. Lower the threshold,",
+                "or choose the period by hand."),
           "warning", duration = 8
         )
         return()
@@ -413,7 +419,8 @@ mod_trim_server <- function(id, sources, site) {
                      if (length(span) == 1L) "day" else "days",
                      format(rng[1]), format(rng[2]))
       note <- if (n_incomplete > 0L) {
-        sprintf("%d of these days %s at least one source below %d%% complete.",
+        sprintf(paste("%d of these days %s at least one source below %d%% complete",
+                      "or flagged as likely not usable."),
                 n_incomplete, if (n_incomplete == 1L) "has" else "have",
                 input$min_complete)
       } else {

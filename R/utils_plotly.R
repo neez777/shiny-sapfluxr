@@ -216,7 +216,7 @@ velocity_plotly <- function(
 
   annotations <- list()
   if (identical(layout, "separate")) {
-    panels <- lapply(sensors, function(s) build_panel(s, separate_mode = TRUE))
+    panels <- lapply(sensors, function(s) fill_empty_panel(build_panel(s, separate_mode = TRUE)))
     p <- if (length(panels) == 1L) {
       panels[[1L]]
     } else {
@@ -243,7 +243,7 @@ velocity_plotly <- function(
       )
     }
   } else {
-    p <- build_panel(sensors, separate_mode = FALSE)
+    p <- fill_empty_panel(build_panel(sensors, separate_mode = FALSE))
   }
 
   shapes <- list()
@@ -688,7 +688,27 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
     hovertemplate = "%{x}<br>%{y:.2f} cm/hr<extra></extra>"
   )
 
-  # Overlay chosen and unused candidate zero-flow days
+  # Add secondary-axis overlay traces using wall-clock timestamps
+  if (k > 0L) {
+    for (i in seq_len(k)) {
+      ov <- valid_overlays[[i]]
+      p <- plotly::add_trace(
+        p,
+        x = format(ov$data$datetime, "%Y-%m-%d %H:%M:%S"),
+        y = ov$data$value,
+        type = "scattergl",
+        mode = "lines",
+        name = ov$name,
+        yaxis = paste0("y", i + 1L),
+        line = list(color = ov$colour, width = 1),
+        hovertemplate = paste0("%{x}<br>%{y:.3g} ", ov$name, "<extra></extra>")
+      )
+    }
+  }
+
+  # Chosen and unused candidate zero-flow days, added last and drawn with
+  # WebGL like the lines: plotly draws WebGL traces above ordinary ones, so
+  # over a long record the lines would otherwise hide the points.
   pts_y <- numeric(0)
   if (!is.null(points) && is.data.frame(points) && nrow(points) > 0L) {
     keep <- !is.na(points$vh_value) & !is.na(points$timestamp)
@@ -705,7 +725,7 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
           p,
           x = format(chosen_pts$timestamp, "%Y-%m-%d %H:%M:%S"),
           y = chosen_pts$vh_value,
-          type = "scatter",
+          type = "scattergl",
           mode = "markers",
           name = "Zero-flow day",
           marker = list(
@@ -728,7 +748,7 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
           p,
           x = format(other_pts$timestamp, "%Y-%m-%d %H:%M:%S"),
           y = other_pts$vh_value,
-          type = "scatter",
+          type = "scattergl",
           mode = "markers",
           name = "Candidate, not used",
           marker = list(
@@ -746,24 +766,6 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
           )
         )
       }
-    }
-  }
-
-  # Add secondary-axis overlay traces using wall-clock timestamps
-  if (k > 0L) {
-    for (i in seq_len(k)) {
-      ov <- valid_overlays[[i]]
-      p <- plotly::add_trace(
-        p,
-        x = format(ov$data$datetime, "%Y-%m-%d %H:%M:%S"),
-        y = ov$data$value,
-        type = "scattergl",
-        mode = "lines",
-        name = ov$name,
-        yaxis = paste0("y", i + 1L),
-        line = list(color = ov$colour, width = 1),
-        hovertemplate = paste0("%{x}<br>%{y:.3g} ", ov$name, "<extra></extra>")
-      )
     }
   }
 

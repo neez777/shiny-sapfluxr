@@ -180,6 +180,10 @@ test_that("the predawn slider maps to clock hours across midnight", {
   pts <- b$x$data[[which(names == "Zero-flow day")]]
   expect_identical(as.character(unlist(pts$x)), "2024-11-01 04:00:00")
   expect_length(b$x$layout$shapes, 2)
+  # The days are WebGL traces added last, so plotly draws them above the
+  # velocity line (it draws WebGL traces above ordinary ones).
+  expect_identical(pts$type, "scattergl")
+  expect_identical(tail(names, 2), c("Zero-flow day", "Candidate, not used"))
 })
 
 test_that("the dendrometer's fastest hourly change is shown as a percentage", {

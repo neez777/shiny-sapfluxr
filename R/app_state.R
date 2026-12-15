@@ -85,12 +85,15 @@ notify <- function(text, type = c("message", "warning", "error"), duration = 10)
 #' @param args Named list of arguments after the object. `NULL` entries are
 #'   dropped so the step uses its defaults.
 #' @param label Progress label shown while the step runs.
+#' @param then Optional function with no arguments, called once the step has
+#'   run and replaced the object (also after a dialog), for a step that
+#'   follows it, such as the totals after the whole-tree flow.
 #' @return Without the manager (outside the app), `TRUE` when the step ran and
 #'   the object was replaced, `FALSE` otherwise, invisibly. With it, `NULL`:
 #'   the step may wait on a dialog.
 #' @keywords internal
 #' @noRd
-run_step <- function(project, fn, args = list(), label = NULL) {
+run_step <- function(project, fn, args = list(), label = NULL, then = NULL) {
   step_fn <- getExportedValue("sapfluxr", fn)
   args <- args[!vapply(args, is.null, logical(1))]
 
@@ -117,6 +120,7 @@ run_step <- function(project, fn, args = list(), label = NULL) {
     }
     ok <- report_conditions(result)
     if (ok) project(result$value)
+    if (ok && is.function(then)) then()
     invisible(ok)
   }
 

@@ -43,6 +43,10 @@ test_that("choosing a heat pulse file works out what it holds", {
     call <- attr(heat_pulse()$data, "sapfluxr_call")
     expect_identical(as.character(call[[1]]), "apply_clock_offset")
     expect_identical(call[[2]]$file, "Sample_HeatPulse_Data.txt.gz")
+
+    # The summary shows each thermistor's temperature, pulse by pulse.
+    expect_identical(output$`heat_pulse-has_temperatures`, "yes")
+    expect_match(output$`heat_pulse-temperature_plot`$src, "^data:image/png")
   })
 })
 

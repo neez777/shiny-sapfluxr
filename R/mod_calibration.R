@@ -95,10 +95,13 @@ mod_calibration_ui <- function(id) {
           status = "info",
           solidHeader = TRUE,
           plot_controls(
+            left = shiny::checkboxGroupInput(ns("plot_methods"), "Methods to show",
+                                             choices = character(0), inline = TRUE),
             sensors = plot_sensors_input(ns("plot_layout")),
             elements = plot_elements_input(ns("plot_elements"))
           ),
-          plotly::plotlyOutput(ns("plot"), height = "480px")
+          plotly::plotlyOutput(ns("plot"), height = "480px"),
+          plot_download(ns("download_plot"), ns("recreate_plot"))
         )
       )
     )
@@ -334,21 +337,68 @@ mod_calibration_server <- function(id, project, status) {
       run_step(project, "calibrate_methods", args, label = "Calibration")
     })
 
-    output$plot <- plotly::renderPlotly({
+    # The calibrated methods, offered in "Methods to show".
+    plot_methods_offered <- shiny::reactiveVal(NULL)
+    shiny::observe({
+      x <- project()
+      fits <- if (!is.null(x) && !is.null(x$calibration)) x$calibration$fits
+      avail <- if (is.data.frame(fits)) {
+        sort(unique(as.character(fits$method[fits$calibrated %in% TRUE])))
+      } else {
+        character(0)
+      }
+      if (identical(avail, shiny::isolate(plot_methods_offered()))) return()
+      plot_methods_offered(avail)
+      selected <- intersect(shiny::isolate(input$plot_methods), avail)
+      if (length(selected) == 0L) selected <- avail
+      shiny::updateCheckboxGroupInput(session, "plot_methods", choices = avail,
+                                      selected = selected, inline = TRUE)
+    })
+
+    plotted <- shiny::reactive({
       x <- project()
       shiny::req(x)
       shiny::validate(
         shiny::need(
           !is.null(x$calibration) && !is.null(x$calibration$fits),
           "Calibrate to see the calibration fits."
-        )
+        ),
+        shiny::need(length(input$plot_methods) > 0L, "Select at least one method to show.")
       )
       d <- tryCatch(
         sapfluxr::plot_data(x, "calibration"),
         error = function(e) shiny::validate(shiny::need(FALSE, conditionMessage(e)))
       )
+      fits <- attr(d, "fits")
+      d <- d[d$method %in% input$plot_methods, , drop = FALSE]
+      attr(d, "fits") <- fits[fits$method %in% input$plot_methods, , drop = FALSE]
+      d
+    })
+
+    output$plot <- plotly::renderPlotly({
+      d <- plotted()
       p <- calibration_plotly(d, attr(d, "fits"), layout = input$plot_layout %||% "separate")
       apply_plot_elements(p, input$plot_elements)
+    })
+
+    output$download_plot <- shiny::downloadHandler(
+      filename = function() paste0(project()$tree$tree_id %||% "tree", "_calibration.csv"),
+      content = function(file) {
+        d <- plotted()
+        if ("datetime" %in% names(d)) d$datetime <- format(d$datetime, "%Y-%m-%d %H:%M:%S")
+        utils::write.csv(as.data.frame(d), file, row.names = FALSE)
+      }
+    )
+
+    shiny::observeEvent(input$recreate_plot, {
+      d <- recreate_data(session, plotted)
+      if (is.null(d)) return()
+      all_methods <- plot_methods_offered()
+      add_plot_command(session, "Calibration (Calibration page)", plot_command(
+        "plot_calibration",
+        list(methods = if (!setequal(input$plot_methods, all_methods)) input$plot_methods),
+        elements = input$plot_elements
+      ))
     })
   })
 }

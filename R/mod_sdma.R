@@ -58,10 +58,14 @@ mod_sdma_ui <- function(id) {
           status = "info",
           solidHeader = TRUE,
           plot_controls(
+            left = shiny::checkboxGroupInput(ns("plot_show"), "Methods to show",
+                                             choices = c("sDMA" = "sdma"),
+                                             selected = "sdma"),
             sensors = plot_sensors_input(ns("plot_layout")),
             elements = plot_elements_input(ns("plot_elements"))
           ),
-          plotly::plotlyOutput(ns("plot"), height = "500px")
+          plotly::plotlyOutput(ns("plot"), height = "500px"),
+          plot_download(ns("download_plot"), ns("recreate_plot"))
         ),
         shinydashboard::box(
           width = NULL,
@@ -137,16 +141,65 @@ mod_sdma_server <- function(id, project, status) {
       run_step(project, "apply_sdma", args, label = "sDMA")
     })
 
-    time_zoom <- follow_time_zoom(session, session$ns("plot"))
-    output$plot <- plotly::renderPlotly({
+    # sDMA, and the HRM and secondary velocities it is combined from.
+    sdma_series <- shiny::reactive({
       d <- sdma_plot_series(project())
       shiny::validate(
         shiny::need(!is.null(d), "Apply sDMA to see the combined velocity plot.")
       )
+      d
+    })
+    shiny::observe({
+      d <- tryCatch(sdma_series(), error = function(e) NULL)
+      secondary <- if (!is.null(d)) attr(d, "secondary")
+      choices <- sdma_show_choices(secondary)
+      selected <- intersect(shiny::isolate(input$plot_show) %||% "sdma", choices)
+      shiny::updateCheckboxGroupInput(session, "plot_show", choices = choices,
+                                      selected = selected)
+    })
+
+    time_zoom <- follow_time_zoom(session, session$ns("plot"))
+    output$plot <- plotly::renderPlotly({
+      d <- sdma_series()
+      shiny::validate(shiny::need(length(input$plot_show) > 0L,
+                                  "Select at least one method to show."))
       p <- sdma_plotly(d, layout = input$plot_layout %||% "separate",
-                       source = session$ns("plot"))
+                       source = session$ns("plot"), show = input$plot_show)
       p <- apply_plot_elements(p, input$plot_elements)
       apply_time_zoom(p, time_zoom$range())
+    })
+
+    output$download_plot <- shiny::downloadHandler(
+      filename = function() paste0(project()$tree$tree_id %||% "tree", "_sdma.csv"),
+      content = function(file) {
+        d <- sdma_series()
+        secondary <- attr(d, "secondary")
+        out <- data.frame(datetime = format(d$datetime, "%Y-%m-%d %H:%M:%S"),
+                          sensor_position = d$sensor_position,
+                          vh_sdma_cm_hr = d$sdma, sdma_source = d$source,
+                          stringsAsFactors = FALSE)
+        if ("hrm" %in% input$plot_show) out$vh_hrm_corrected_cm_hr <- d$hrm
+        if ("secondary" %in% input$plot_show && !is.na(secondary %||% NA)) {
+          out[[paste0("vh_", secondary, "_calibrated_cm_hr")]] <- d$secondary
+        }
+        utils::write.csv(out, file, row.names = FALSE)
+      }
+    )
+
+    shiny::observeEvent(input$recreate_plot, {
+      d <- recreate_data(session, sdma_series)
+      if (is.null(d)) return()
+      secondary <- attr(d, "secondary")
+      methods <- c(if ("sdma" %in% input$plot_show) "sDMA",
+                   if ("hrm" %in% input$plot_show) "HRM",
+                   if ("secondary" %in% input$plot_show && !is.na(secondary %||% NA)) secondary)
+      add_plot_command(session, "sDMA (sDMA page)", plot_command(
+        "plot_velocity",
+        list(methods = methods, sensors = layout_sensors(input$plot_layout),
+             show_flags = FALSE),
+        elements = input$plot_elements,
+        window = plot_window_code(session, d$datetime)
+      ))
     })
 
     output$method_counts <- DT::renderDT({
