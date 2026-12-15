@@ -68,6 +68,10 @@ tagged `legacy-app-0.6.0`.
   together (both sensors in one panel per method, the inner sensor's fit
   dotted), separate panels, or one sensor.
 * The Elements control above each plot no longer has a help icon.
+* Starting the app no longer fills the console with warnings: plotly's "event
+  ... is not registered" for plots on pages not yet opened, "A numeric value
+  was passed to a Datetime scale" from the Clock alignment plot, and "Can't
+  display both discrete & non-discrete data" from the Trim days timeline.
 * The Explore page has a Figures box that draws the publication figures from
   the analysis (`sapfluxr::plot_figure()`).
 * Removed: the Settings page (plot colours come from sapfluxr), the separate

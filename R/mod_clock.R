@@ -495,7 +495,7 @@ clock_alignment_plot <- function(sig, loc, off, day) {
       alpha = 0.25
     ) +
     ggplot2::geom_vline(
-      xintercept = as.numeric(noon),
+      xintercept = noon,
       linetype = "dashed",
       colour = "#ff7f0e",
       linewidth = 0.6

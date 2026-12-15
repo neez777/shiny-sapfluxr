@@ -365,8 +365,8 @@ mod_trim_server <- function(id, sources, site) {
       if (length(p) == 2L && !anyNA(p)) set_period(p[1], p[2], update_input = FALSE)
     }, ignoreInit = TRUE)
 
-    shiny::observeEvent(plotly::event_data("plotly_brushed", source = src), {
-      b <- plotly::event_data("plotly_brushed", source = src)
+    shiny::observeEvent(plotly_event("plotly_brushed", source = src), {
+      b <- plotly_event("plotly_brushed", source = src)
       if (is.null(b) || is.null(b$x) || length(b$x) < 2L) return()
       set_period(plotly_axis_date(min(b$x)), plotly_axis_date(max(b$x)))
     })
@@ -488,9 +488,17 @@ mod_trim_server <- function(id, sources, site) {
       ext <- extent()
       rows <- s$rows
 
-      p <- plotly::plot_ly(source = src, type = "scatter", mode = "lines",
-                           height = 90 + 50 * length(rows))
-      if (!is.null(seg) && nrow(seg) > 0L) {
+      has_seg <- !is.null(seg) && nrow(seg) > 0L
+      # With bars to draw, start with no trace: an empty starting trace sits
+      # on the date and source axes as numbers, and plotly warns that it
+      # cannot show them with the bars' text. With none, plotly needs a type.
+      p <- if (has_seg) {
+        plotly::plot_ly(source = src, height = 90 + 50 * length(rows))
+      } else {
+        plotly::plot_ly(source = src, type = "scatter", mode = "lines",
+                        height = 90 + 50 * length(rows))
+      }
+      if (has_seg) {
         keys <- paste(seg$row, seg$status, seg$reason, sep = "|")
         for (key in unique(keys)) {
           d <- seg[keys == key, , drop = FALSE]

@@ -461,9 +461,7 @@ mod_explore_server <- function(id, project) {
     shiny::observe({
       x <- project()
       shiny::req(x, !is.null(x$velocity), nrow(x$velocity) > 0L, plot_drawn())
-      ev <- suppressWarnings(
-        plotly::event_data("plotly_click", source = ns("velocity_plot"))
-      )
+      ev <- plotly_event("plotly_click", source = ns("velocity_plot"))
       if (!is.null(ev) && !is.null(ev$customdata) && length(ev$customdata) > 0L) {
         raw_id <- ev$customdata[[1L]]
         if (!is.null(raw_id) && !is.na(raw_id)) {

@@ -898,6 +898,27 @@ zero_flow_plotly <- function(series, points = NULL, breaks = NULL,
   plotly::event_register(plotly_config(p, filename), "plotly_click")
 }
 
+#' Read a plotly event
+#'
+#' What `plotly::event_data()` returns for one event and plot, without its
+#' warning that the event is not registered. That warning comes for a plot not
+#' drawn yet, such as one on a page not yet opened, so it filled the console
+#' at start-up; plotly raises it after the page updates, where
+#' `suppressWarnings()` cannot catch it. Plots register their events when
+#' drawn, so the value is `NULL` until then.
+#'
+#' @param event Event name, such as `"plotly_click"`.
+#' @param source The plot's plotly event source.
+#' @param session Shiny session.
+#' @return The event data, or `NULL`.
+#' @keywords internal
+#' @noRd
+plotly_event <- function(event, source, session = shiny::getDefaultReactiveDomain()) {
+  value <- session$rootScope()$input[[paste(event, source, sep = "-")]]
+  if (is.null(value)) return(NULL)
+  jsonlite::parse_json(value, simplifyVector = TRUE)
+}
+
 #' Know when a plotly output is drawn and on screen
 #'
 #' Proxy updates (`plotly::plotlyProxyInvoke()`) sent before the browser has
@@ -919,7 +940,7 @@ plotly_ready <- function(session, output_id, source) {
   drawn <- shiny::reactiveVal(FALSE)
   hidden_key <- paste0("output_", session$ns(output_id), "_hidden")
   shiny::observeEvent(
-    suppressWarnings(plotly::event_data("plotly_afterplot", source = source)),
+    plotly_event("plotly_afterplot", source = source),
     drawn(TRUE),
     ignoreInit = TRUE
   )

@@ -637,12 +637,12 @@ mod_zero_flow_server <- function(id, project, status) {
       if (!identical(now, chosen())) chosen(now)
     }, ignoreNULL = FALSE, ignoreInit = TRUE)
 
-    # The plot registers its clicks once drawn; until then plotly warns, so
-    # clicks are read only after it is drawn, as on the velocity page.
+    # The plot registers its clicks once drawn, so clicks are read only after
+    # it is drawn, as on the velocity page.
     plot_drawn <- shiny::reactiveVal(FALSE)
     plot_click <- shiny::reactive({
       shiny::req(plot_drawn())
-      suppressWarnings(plotly::event_data("plotly_click", source = plot_source))
+      plotly_event("plotly_click", source = plot_source)
     })
     shiny::observeEvent(plot_click(), {
       cd <- candidates()

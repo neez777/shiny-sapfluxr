@@ -26,6 +26,7 @@ Imports:
     shinydashboard (>= 0.7.2),
     fresh,
     plotly (>= 4.10.0),
+    jsonlite,
     progressr (>= 0.13.0),
     DT (>= 0.27),
     leaflet (>= 2.1.0),

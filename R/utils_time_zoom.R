@@ -61,9 +61,9 @@ follow_time_zoom <- function(session, source) {
   # A zoom, pan or reset on this plot sets the shared window. It is already
   # shown here, so this plot is not redrawn.
   shiny::observeEvent(
-    suppressWarnings(plotly::event_data("plotly_relayout", source = source)),
+    plotly_event("plotly_relayout", source = source),
     {
-      ev <- suppressWarnings(plotly::event_data("plotly_relayout", source = source))
+      ev <- plotly_event("plotly_relayout", source = source)
       r <- relayout_time_range(ev)
       if (is.null(r)) return()
       if (length(r) == 0L) r <- NULL

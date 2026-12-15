@@ -586,7 +586,7 @@ mod_velocity_server <- function(id, project, status) {
     # Clicking a point on the velocity plot shows that pulse.
     shiny::observe({
       shiny::req(plot_drawn())
-      ev <- suppressWarnings(plotly::event_data("plotly_click", source = session$ns("velocity")))
+      ev <- plotly_event("plotly_click", source = session$ns("velocity"))
       if (is.null(ev) || is.null(ev$customdata) || length(ev$customdata) == 0L) return()
       pid <- suppressWarnings(as.integer(ev$customdata[[1L]]))
       tab <- shiny::isolate(tryCatch(pulse_table(), error = function(e) NULL))
