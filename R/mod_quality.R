@@ -293,7 +293,7 @@ mod_quality_server <- function(id, project, status) {
     })
 
     time_zoom <- follow_time_zoom(session, session$ns("flags_plot"))
-    output$flags_plot <- plotly::renderPlotly({
+    output$flags_plot <- render_plotly({
       d <- plotted()
       p <- velocity_plotly(
         d, layout = input$plot_layout %||% "separate", source = session$ns("flags_plot"),

@@ -347,7 +347,7 @@ mod_explore_server <- function(id, project) {
     })
 
     time_zoom <- follow_time_zoom(session, ns("velocity_plot"))
-    output$plot <- plotly::renderPlotly({
+    output$plot <- render_plotly({
       x <- project()
       col_name <- input$column
       d <- plotted()
@@ -530,7 +530,7 @@ mod_explore_server <- function(id, project) {
                                       selected = selected, inline = TRUE)
     })
 
-    output$water_plot <- plotly::renderPlotly({
+    output$water_plot <- render_plotly({
       x <- project()
       shiny::validate(shiny::need(
         !is.null(water_daily()),
@@ -548,7 +548,7 @@ mod_explore_server <- function(id, project) {
       apply_plot_elements(p, input$water_elements)
     })
 
-    output$pulse_plot <- plotly::renderPlotly({
+    output$pulse_plot <- render_plotly({
       x <- project()
       pid <- clicked_pulse()
       shiny::req(x, !is.null(x$pulses), !is.null(pid))

@@ -371,3 +371,20 @@ test_that("a sensor panel with nothing to draw raises no axis warning", {
   expect_identical(unique(trace_names(b)[nzchar(trace_names(b))]), "MHR, calibrated")
   expect_no_warning(plotly::plotly_build(sdma_plotly(d, show = "secondary", layout = "inner")))
 })
+
+test_that("plots send constant hover settings once and no build data", {
+  t <- as.POSIXct("2024-01-01", tz = "UTC") + 0:99
+  y <- c(1:50, NA, 52:100)
+  p <- plotly::add_trace(plotly::plot_ly(), x = t, y = y, type = "scattergl", mode = "lines",
+                         hovertemplate = "%{y}<extra></extra>")
+  p <- plotly::subplot(p, p, nrows = 2, shareX = TRUE)
+  expect_length(plotly::plotly_build(p)$x$data[[1]]$hovertemplate, 100L)
+
+  cp <- compact_plotly(p)
+  expect_identical(cp$x$data[[1]]$hovertemplate, "%{y}<extra></extra>")
+  expect_null(cp$x$attrs)
+  expect_identical(cp$x$data[[1]]$y, plotly::plotly_build(p)$x$data[[1]]$y)
+  # Building again, as renderPlotly() does, keeps it compact.
+  expect_identical(plotly::plotly_build(cp)$x$data[[1]]$hovertemplate, "%{y}<extra></extra>")
+  expect_identical(compact_plotly("not a plot"), "not a plot")
+})

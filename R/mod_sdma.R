@@ -159,7 +159,7 @@ mod_sdma_server <- function(id, project, status) {
     })
 
     time_zoom <- follow_time_zoom(session, session$ns("plot"))
-    output$plot <- plotly::renderPlotly({
+    output$plot <- render_plotly({
       d <- sdma_series()
       shiny::validate(shiny::need(length(input$plot_show) > 0L,
                                   "Select at least one method to show."))

@@ -365,7 +365,7 @@ mod_flux_server <- function(id, project, status) {
     })
 
     time_zoom <- follow_time_zoom(session, session$ns("plot"))
-    output$plot <- plotly::renderPlotly({
+    output$plot <- render_plotly({
       x <- project()
       shiny::req(x)
       level <- input$plot_level

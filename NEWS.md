@@ -33,6 +33,15 @@ tagged `legacy-app-0.6.0`.
 * ICT raw-temperature files read about twice as fast (a year of 1 Hz traces in
   about 2.5 s), and a missing pulse is placed at the pulse interval rather
   than 30 seconds after the pulse before it (sapfluxr's importer).
+* The Spacing correction page's Offsets table lists, for the gradient model,
+  one row per zero-flow anchor and sensor: the offset removed there and the
+  corrections (a, b) at that time. It used to group the readings by their
+  offset, which the gradient model interpolates for every reading, so a year
+  of data gave a table of about 32,000 rows that took about 30 s to build.
+* Interactive plots send the browser about a third as much data. plotly's R
+  package copied each trace's hover template onto every point and kept a
+  second copy of the data in plots with sensor panels; a year of data made the
+  Corrections plot 10 MB and the velocity plot 15 MB (now 3 MB and 6 MB).
 * Heat pulse files are split into deployments at gaps longer than a week or
   a change of logger serial, and a table lets you choose one
   (`sapfluxr::find_deployments()`, `sapfluxr::select_deployment()`).

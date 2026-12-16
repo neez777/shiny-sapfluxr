@@ -217,7 +217,7 @@ mod_spacing_server <- function(id, project, status) {
     })
 
     offset_zoom <- follow_time_zoom(session, ns("offset_plot"))
-    output$offset_plot <- plotly::renderPlotly({
+    output$offset_plot <- render_plotly({
       x <- project()
       shiny::req(x)
       shiny::validate(shiny::need(
@@ -262,42 +262,8 @@ mod_spacing_server <- function(id, project, status) {
           "Run spacing correction to see offsets."
         )
       )
-      segments <- x$tree$spacing$segments
-      if (is.data.frame(segments) && nrow(segments) > 0L) {
-        return(app_table(segment_table(segments, x$tree$site$tz %||% "UTC")))
-      }
-      hrm <- vel[vel$method == "HRM", , drop = FALSE]
-      shiny::validate(
-        shiny::need(nrow(hrm) > 0, "No HRM velocity rows are available.")
-      )
-      key_part <- function(v) ifelse(is.na(v), "<NA>", as.character(v))
-      key <- paste(
-        key_part(hrm$sensor_position),
-        key_part(hrm$zero_offset_cm_hr),
-        key_part(hrm$spacing_a),
-        key_part(hrm$spacing_b),
-        sep = "\r"
-      )
-      groups <- split(seq_len(nrow(hrm)), key)
-      rows <- lapply(groups, function(idx) {
-        sub <- hrm[idx, , drop = FALSE]
-        dts <- sub$datetime[!is.na(sub$datetime)]
-        first_dt <- if (length(dts) > 0) min(dts) else hrm$datetime[NA_integer_]
-        last_dt <- if (length(dts) > 0) max(dts) else hrm$datetime[NA_integer_]
-        data.frame(
-          sensor_position = sub$sensor_position[1],
-          first_datetime = first_dt,
-          last_datetime = last_dt,
-          zero_offset_cm_hr = sub$zero_offset_cm_hr[1],
-          spacing_a = sub$spacing_a[1],
-          spacing_b = sub$spacing_b[1],
-          stringsAsFactors = FALSE
-        )
-      })
-      tbl <- do.call(rbind, rows)
-      ord <- order(tbl$sensor_position, tbl$first_datetime)
-      tbl <- tbl[ord, , drop = FALSE]
-      rownames(tbl) <- NULL
+      tbl <- spacing_offsets_table(x)
+      shiny::validate(shiny::need(nrow(tbl) > 0, "No HRM velocity rows are available."))
       app_table(tbl)
     })
 
@@ -531,6 +497,72 @@ segment_args <- function(settings) {
   typed <- Filter(function(o) any(is.finite(o)), settings$manual)
   if (length(typed)) out$segment_offsets <- typed
   out
+}
+
+#' The offsets table shown after spacing correction
+#'
+#' The segment model gives one row per segment and sensor. The gradient model
+#' interpolates the offset between zero-flow anchors, so each reading has its
+#' own; it gives one row per anchor instead: the offset removed there and the
+#' corrections at that time. Tmax geometry gives one row per sensor.
+#'
+#' @param x A `sapflow` object after `correct_spacing()`.
+#' @return Data frame with plain headings (no rows when there is no HRM).
+#' @keywords internal
+#' @noRd
+spacing_offsets_table <- function(x) {
+  tz <- x$tree$site$tz %||% "UTC"
+  segments <- x$tree$spacing$segments
+  if (is.data.frame(segments) && nrow(segments) > 0L) {
+    return(segment_table(segments, tz))
+  }
+  vel <- x$velocity
+  hrm <- vel[vel$method == "HRM" & !is.na(vel$datetime), , drop = FALSE]
+  hrm <- hrm[order(match(hrm$sensor_position, c("outer", "inner")), hrm$datetime), ,
+             drop = FALSE]
+  if (nrow(hrm) == 0L) return(data.frame())
+
+  anchors <- x$zero_flow$anchors
+  if (identical(x$tree$spacing$model, "gradient") && is.data.frame(anchors) &&
+      nrow(anchors) > 0L) {
+    anchors <- anchors[order(anchors$timestamp), , drop = FALSE]
+    rows <- lapply(unique(hrm$sensor_position), function(s) {
+      h <- hrm[hrm$sensor_position == s, , drop = FALSE]
+      # The reading nearest each anchor carries the corrections used there.
+      t <- as.numeric(h$datetime)
+      i <- pmax(findInterval(as.numeric(anchors$timestamp), t), 1L)
+      nxt <- pmin(i + 1L, length(t))
+      i <- ifelse(abs(t[nxt] - as.numeric(anchors$timestamp)) <
+                    abs(t[i] - as.numeric(anchors$timestamp)), nxt, i)
+      data.frame(
+        Sensor = s,
+        Anchor = format(anchors$timestamp, "%Y-%m-%d %H:%M", tz = tz),
+        Approach = anchors$approach,
+        `Offset (cm/hr)` = round(anchors$vh_value, 3),
+        a = round(h$spacing_a[i], 4),
+        `b (cm/hr)` = round(h$spacing_b[i], 4),
+        check.names = FALSE
+      )
+    })
+    return(do.call(rbind, rows))
+  }
+
+  # A constant correction per sensor (Tmax geometry): one row per run of
+  # identical corrections.
+  key <- paste(hrm$sensor_position, hrm$zero_offset_cm_hr, hrm$spacing_a,
+               hrm$spacing_b, sep = "\r")
+  run <- cumsum(c(TRUE, key[-1] != key[-length(key)]))
+  first <- !duplicated(run)
+  last <- !duplicated(run, fromLast = TRUE)
+  data.frame(
+    Sensor = hrm$sensor_position[first],
+    `First reading` = format(hrm$datetime[first], "%Y-%m-%d %H:%M", tz = tz),
+    `Last reading` = format(hrm$datetime[last], "%Y-%m-%d %H:%M", tz = tz),
+    `Offset (cm/hr)` = round(hrm$zero_offset_cm_hr[first], 3),
+    a = round(hrm$spacing_a[first], 4),
+    `b (cm/hr)` = round(hrm$spacing_b[first], 4),
+    check.names = FALSE
+  )
 }
 
 #' The segments as shown after correcting

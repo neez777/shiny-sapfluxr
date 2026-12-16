@@ -79,7 +79,7 @@ corrections_box_server <- function(input, output, session, project, column, focu
   })
 
   time_zoom <- follow_time_zoom(session, session$ns("plot"))
-  output$plot <- plotly::renderPlotly({
+  output$plot <- render_plotly({
     d <- data()
     stages <- input$stages
     shiny::validate(shiny::need(length(stages) > 0L, "Tick a stage to show."))

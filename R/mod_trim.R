@@ -488,7 +488,7 @@ mod_trim_server <- function(id, sources, site) {
       list(seg = seg, rows = c(labels, "All sources"))
     })
 
-    output$timeline <- plotly::renderPlotly({
+    output$timeline <- render_plotly({
       timeline_ready$redrawing()
       s <- segments()
       seg <- s$seg

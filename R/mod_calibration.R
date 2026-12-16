@@ -375,7 +375,7 @@ mod_calibration_server <- function(id, project, status) {
       d
     })
 
-    output$plot <- plotly::renderPlotly({
+    output$plot <- render_plotly({
       d <- plotted()
       p <- calibration_plotly(d, attr(d, "fits"), layout = input$plot_layout %||% "separate")
       apply_plot_elements(p, input$plot_elements)

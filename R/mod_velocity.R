@@ -529,7 +529,7 @@ mod_velocity_server <- function(id, project, status) {
     plot_drawn <- shiny::reactiveVal(FALSE)
     time_zoom <- follow_time_zoom(session, session$ns("velocity"))
     velocity_ready <- plotly_ready(session, "velocity_plot", session$ns("velocity"))
-    output$velocity_plot <- plotly::renderPlotly({
+    output$velocity_plot <- render_plotly({
       velocity_ready$redrawing()
       d <- plotted()
       p <- velocity_plotly(
@@ -609,7 +609,7 @@ mod_velocity_server <- function(id, project, status) {
       v[v$variant %in% shown_names(v), , drop = FALSE]
     })
 
-    output$variant_plot <- plotly::renderPlotly({
+    output$variant_plot <- render_plotly({
       variants_plotly(variants(), source = session$ns("variants"),
                       filename = paste0(project()$tree$tree_id %||% "tree", "_variants"))
     })
@@ -741,7 +741,7 @@ mod_velocity_server <- function(id, project, status) {
       )
     })
 
-    output$pulse_plot <- plotly::renderPlotly({
+    output$pulse_plot <- render_plotly({
       df <- pulse_data()
       p <- pulse_plotly(
         df, layout = input$pulse_layout %||% "separate",

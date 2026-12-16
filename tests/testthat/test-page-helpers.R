@@ -131,6 +131,31 @@ test_that("the segment inputs match the package's segments and give short argume
   ui <- as.character(segment_inputs(shiny::NS("s"), layout, start, pv$segments))
   expect_match(ui, "s-seg_off_inner_2")
   expect_identical(nrow(segment_table(z$tree$spacing$segments, "UTC")), 2L * n)
+  expect_identical(nrow(spacing_offsets_table(z)), 2L * n)
+})
+
+test_that("the gradient offsets table has one row per anchor and sensor", {
+  skip_on_cran()
+  wood <- system.file("extdata", "Sample_Wood_Config.yml", package = "sapfluxr")
+  x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
+                         wood = wood, site = list(tz = "UTC"))
+  x <- sapfluxr::calc_velocity(x, methods = "HRM")
+  x <- sapfluxr::find_zero_flow(x, approach = "stable", sources = "velocity")
+  y <- sapfluxr::correct_spacing(x, model = "gradient")
+  anchors <- y$zero_flow$anchors
+
+  tbl <- spacing_offsets_table(y)
+  expect_identical(nrow(tbl), 2L * nrow(anchors))
+  expect_identical(unique(tbl$Sensor), c("outer", "inner"))
+  expect_equal(tbl$`Offset (cm/hr)`[tbl$Sensor == "outer"],
+               round(anchors$vh_value[order(anchors$timestamp)], 3))
+
+  # The corrections are those of the reading nearest each anchor.
+  v <- y$velocity
+  h <- v[v$method == "HRM" & v$sensor_position == "outer", ]
+  near <- which.min(abs(as.numeric(h$datetime) - as.numeric(min(anchors$timestamp))))
+  expect_equal(tbl$a[1], round(h$spacing_a[near], 4))
+  expect_equal(tbl$`b (cm/hr)`[1], round(h$spacing_b[near], 4))
 })
 
 test_that("wood reinstallations become the table the wound page edits", {

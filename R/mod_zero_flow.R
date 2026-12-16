@@ -681,7 +681,7 @@ mod_zero_flow_server <- function(id, project, status) {
     })
 
     time_zoom <- follow_time_zoom(session, plot_source)
-    output$zero_flow_plot <- plotly::renderPlotly({
+    output$zero_flow_plot <- render_plotly({
       x <- project()
       shiny::req(x)
       ref <- zero_flow_reference(x)

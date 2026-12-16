@@ -951,3 +951,49 @@ plotly_ready <- function(session, output_id, source) {
     ready = function() drawn() && isFALSE(session$clientData[[hidden_key]])
   )
 }
+
+#' One copy of each trace's constant hover settings
+#'
+#' plotly's R package copies a hover template onto every point when it builds
+#' a plot, so a year of readings carries the same text 16,000 times per
+#' trace, and a plot of stacked panels also keeps the data it was built from.
+#' On a year of data the Corrections plot sent 10 MB, 3 MB of it needed.
+#' Settings that are the same on every point are put back as one value, and
+#' the build data are dropped.
+#'
+#' @param p A plotly object.
+#' @return `p`, built, with constant `hovertemplate` and `hoverinfo` stored
+#'   once per trace and no `attrs`. Anything else is returned unchanged.
+#' @keywords internal
+#' @noRd
+compact_plotly <- function(p) {
+  if (!inherits(p, "plotly")) return(p)
+  p <- plotly::plotly_build(p)
+  p$x$data <- lapply(p$x$data, function(tr) {
+    for (key in c("hovertemplate", "hoverinfo")) {
+      v <- tr[[key]]
+      # NA marks a point with no value, which shows no hover.
+      u <- unique(v[!is.na(v)])
+      if (length(v) > 1L && is.atomic(v) && length(u) == 1L) tr[[key]] <- u
+    }
+    tr
+  })
+  # The attributes the traces were built from: a second copy of the data,
+  # which the browser does not use (subplots keep it in the built plot).
+  p$x$attrs <- NULL
+  p
+}
+
+#' renderPlotly() that sends constant hover settings once
+#'
+#' A drop-in for `plotly::renderPlotly()`, through `compact_plotly()`.
+#'
+#' @param expr Expression returning a plotly object.
+#' @param env,quoted As for `plotly::renderPlotly()`.
+#' @return A render function.
+#' @keywords internal
+#' @noRd
+render_plotly <- function(expr, env = parent.frame(), quoted = FALSE) {
+  if (!quoted) expr <- substitute(expr)
+  plotly::renderPlotly(bquote(compact_plotly(.(expr))), env = env, quoted = TRUE)
+}
