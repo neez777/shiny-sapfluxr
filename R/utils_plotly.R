@@ -525,7 +525,9 @@ pulse_plotly <- function(
     plotly::layout(
       p_i,
       xaxis = classic_axis("Time since heat pulse (s)"),
-      yaxis = classic_axis("Temperature rise (\u00b0C)"),
+      # Stacked panels are too short for the full title, which would run into
+      # the other panel's; the subtitle says what rises.
+      yaxis = classic_axis(if (separate_mode) "Rise (\u00b0C)" else "Temperature rise (\u00b0C)"),
       shapes = deco$shapes,
       annotations = deco$annotations
     )

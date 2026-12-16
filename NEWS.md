@@ -42,6 +42,10 @@ tagged `legacy-app-0.6.0`.
   package copied each trace's hover template onto every point and kept a
   second copy of the data in plots with sensor panels; a year of data made the
   Corrections plot 10 MB and the velocity plot 15 MB (now 3 MB and 6 MB).
+* The pulse trace in separate panels labels its axes "Rise (°C)": the full
+  "Temperature rise (°C)" was taller than each panel and ran into the other
+  panel's title. The user guide's screenshots were retaken from the current
+  pages.
 * Heat pulse files are split into deployments at gaps longer than a week or
   a change of logger serial, and a table lets you choose one
   (`sapfluxr::find_deployments()`, `sapfluxr::select_deployment()`).

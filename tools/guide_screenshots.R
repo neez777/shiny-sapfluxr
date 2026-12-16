@@ -164,7 +164,11 @@ show_help <- function(id) {
   js(sprintf("(function(){var h=$('#%s').closest('.form-group, .shiny-input-container').find('.setting-help').first(); h.tooltip('show'); return h.length;})()", id))
   Sys.sleep(0.8)
 }
-hide_help <- function() js("$('.setting-help').tooltip('hide'); null")
+# Remove the tooltip at once: hiding fades it out, and a screenshot taken
+# straight after catches it half-faded.
+hide_help <- function() {
+  js("$('.setting-help').tooltip('hide'); document.querySelectorAll('.tooltip').forEach(function(e){e.remove()}); null")
+}
 
 # Close the browser and the app however the walkthrough ends.
 cleanup <- function() {
@@ -258,8 +262,8 @@ tryCatch({
 
   go("water_use")
   click("water_use-run_density")
+  # Integrate also totals the flow for each hour and day.
   click("water_use-run_integrate")
-  click("water_use-run_aggregate")
   settle(3)
   show_help("water_use-method")
   box_shot("water-use-settings", "2. Whole-tree flow", with_tooltip = TRUE)
