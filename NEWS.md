@@ -30,6 +30,9 @@ tagged `legacy-app-0.6.0`.
   moisture, all sharing presets, a column mapper, a unit picker for files
   holding several loggers or probes, clock drift, and a clock check against
   solar noon.
+* ICT raw-temperature files read about twice as fast (a year of 1 Hz traces in
+  about 2.5 s), and a missing pulse is placed at the pulse interval rather
+  than 30 seconds after the pulse before it (sapfluxr's importer).
 * Heat pulse files are split into deployments at gaps longer than a week or
   a change of logger serial, and a table lets you choose one
   (`sapfluxr::find_deployments()`, `sapfluxr::select_deployment()`).
