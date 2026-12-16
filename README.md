@@ -27,9 +27,26 @@ Each processing page says whether its step has run, is ready, or can't run yet a
 
 **User guide** in the app's sidebar opens a walkthrough of every page on the example data, with screenshots, explaining the choices on each page and why they are offered. The same guide is the `app-guide` article on the package website (`vignettes/articles/app-guide.Rmd`).
 
-## Running the app
+## Installing and running the app
 
-The app needs R 4.4.0 or later and sapfluxr 1.0.0 or later.
+The app needs R 4.4.0 or later. Install it from GitHub; this also installs [sapfluxr](https://github.com/neez777/sapfluxr) 1.0.0 or later from GitHub if you do not have it:
+
+``` r
+if (!require(remotes)) install.packages("remotes")
+remotes::install_github("neez777/shiny-sapfluxr")
+```
+
+sapfluxr includes compiled C++ code, so building it needs [Rtools](https://cran.r-project.org/bin/windows/Rtools/) on Windows (the version matching your R) or the Xcode Command Line Tools on macOS (`xcode-select --install`).
+
+Then start the app:
+
+``` r
+shinysapfluxr::run_app()
+```
+
+Turn on **Demo mode** at the top right to load the example data that ships with sapfluxr. After updating either package, restart R before running the app again.
+
+### Running from the source
 
 From a folder holding both `sapfluxr` and `shiny-sapfluxr` side by side, open `shiny-sapfluxr` in RStudio and press **Run App** on `app.R`, or run:
 
@@ -38,14 +55,6 @@ shiny::runApp("shiny-sapfluxr")
 ```
 
 If the installed sapfluxr is older than the app needs, `app.R` loads the sapfluxr source next to it instead, leaving the installed copy alone.
-
-Once both are installed as packages:
-
-``` r
-shinysapfluxr::run_app()
-```
-
-Turn on **Demo mode** in the sidebar to load the example data that ships with sapfluxr.
 
 ## The reproducible script
 
