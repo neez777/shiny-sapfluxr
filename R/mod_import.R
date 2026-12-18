@@ -470,7 +470,13 @@ mod_import_ui <- function(id, kind) {
         selected = "auto"
       )
     },
-    shiny::fileInput(ns("file"), NULL, placeholder = "No file selected"),
+    shiny::fileInput(ns("file"), NULL, placeholder = "No file selected", multiple = is_hp),
+    if (is_hp) {
+      help_text(paste(
+        "A record split across several files (name_part1, name_part2, ...) is read",
+        "as one: select all its parts together."
+      ))
+    },
     if (is_hp) shiny::uiOutput(ns("detected")),
     if (is_hp) {
       shiny::conditionalPanel(
@@ -793,7 +799,7 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
     header <- shiny::reactive({
       src <- last_source()
       shiny::req(src)
-      file_header(src$path)
+      file_header(src$path[1])
     })
     output$mapping <- shiny::renderUI({
       cols <- tryCatch(header(), error = function(e) character())
@@ -825,6 +831,13 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       if (is.null(type) || length(type) != 1L || is.na(type) || !nzchar(type)) {
         notify("Could not determine the file type. Choose the type above and click Read again.",
                "warning")
+        return(invisible(FALSE))
+      }
+      if (length(path) > 1L && !identical(type, "pulses")) {
+        notify(paste(
+          "Only raw temperature files can be read together. Choose one file of",
+          "logger velocities at a time."
+        ), "warning")
         return(invisible(FALSE))
       }
       fmt <- if (isFALSE(input$detect_format)) text_or_null(input$datetime_format) else NULL
@@ -864,19 +877,27 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
       }
       unit(if (length(ids) == 1L) ids[1] else NULL)
       drift(NULL)
-      notify(paste(info$title, "read."), "message", duration = 4)
+      notify(if (length(path) > 1L) {
+        sprintf("%s read from %d files.", info$title, length(path))
+      } else {
+        paste(info$title, "read.")
+      }, "message", duration = 4)
       invisible(TRUE)
     }
 
     shiny::observeEvent(input$file, {
       shiny::req(input$file)
-      path <- input$file$datapath
       file_name <- input$file$name
+      path <- tryCatch(stage_uploads(input$file), error = function(e) {
+        notify(conditionMessage(e), "error")
+        NULL
+      })
+      if (is.null(path)) return()
       last_source(list(path = path, file_name = file_name))
       type <- info$reader
       if (is_hp) {
         det <- tryCatch(
-          detect_heat_pulse_kind(path),
+          detect_heat_pulse_kind(path[1]),
           error = function(e) list(kind = NA_character_, reason = conditionMessage(e), interval_s = NA_real_)
         )
         detected(det)
@@ -885,6 +906,12 @@ mod_import_server <- function(id, kind, site, demo = shiny::reactive(FALSE)) {
           if (is.null(det) || is.na(det$kind)) NA_character_ else det$kind
         } else {
           choice
+        }
+        if (length(path) == 1L && is_file_part(file_name)) {
+          notify(paste0(
+            "'", file_name, "' looks like one part of a split file. To read the ",
+            "whole record, choose the file again and select all its parts together."
+          ), "message", duration = 15)
         }
       }
       read_source(path, file_name, type)

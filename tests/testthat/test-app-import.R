@@ -171,3 +171,32 @@ test_that("the not-applied warning follows the selection and the applied days", 
   expect_match(as.character(trim_pending_note(NULL, period, days)), "not applied")
   expect_match(as.character(trim_pending_note(days[1:2], period, days)), "differs")
 })
+
+test_that("the parts of a split heat pulse file are read together", {
+  skip_on_cran()
+  expect_identical(is_file_part(c("SFM1B70P_part2.bin", "tree-Part12.txt.gz",
+                                  "counterpart1.txt", "data.csv")),
+                   c(TRUE, TRUE, FALSE, FALSE))
+
+  txt <- paste(readLines(ex("Sample_HeatPulse_Data.txt.gz"), warn = FALSE), collapse = "\n")
+  starts <- gregexpr('{"date"', txt, fixed = TRUE)[[1]]
+  up <- withr::local_tempdir()
+  # Shiny's own upload names, which carry no part numbers.
+  writeLines(substr(txt, 1, starts[200] - 1), file.path(up, "0.txt"))
+  writeLines(paste0("[", substr(txt, starts[200], nchar(txt))), file.path(up, "1.txt"))
+  full <- sapfluxr::read_heat_pulse(ex("Sample_HeatPulse_Data.txt.gz"))
+
+  shiny::testServer(app_server, {
+    session$setInputs(demo_mode = TRUE, `site-load_example` = 1)
+    session$setInputs(`heat_pulse-file` = data.frame(
+      name = c("tree_part2.txt", "tree_part1.txt"), size = 1, type = "text/plain",
+      datapath = file.path(up, c("1.txt", "0.txt"))
+    ))
+    expect_identical(heat_pulse()$kind, "pulses")
+    d <- heat_pulse()$data$diagnostics
+    expect_equal(nrow(d), nrow(full$diagnostics))
+    expect_identical(sort(unique(d$source_file)), c("tree_part1.txt", "tree_part2.txt"))
+    call <- attr(heat_pulse()$data, "sapfluxr_call")
+    expect_identical(call[[2]]$file, c("tree_part2.txt", "tree_part1.txt"))
+  })
+})

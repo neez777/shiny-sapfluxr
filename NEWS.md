@@ -33,6 +33,11 @@ tagged `legacy-app-0.6.0`.
 * ICT raw-temperature files read about twice as fast (a year of 1 Hz traces in
   about 2.5 s), and a missing pulse is placed at the pulse interval rather
   than 30 seconds after the pulse before it (sapfluxr's importer).
+* Split heat pulse files: select all the parts of a record saved as several
+  files (`name_part1.bin`, `name_part2.bin`, ...) together and they are read
+  as one, through `sapfluxr::read_heat_pulse()`; choosing one part alone gives
+  a note saying how to read them all. Uploads are now read under their own
+  file names rather than Shiny's `0.bin`, so the data record the real names.
 * The Spacing correction page's Offsets table lists, for the gradient model,
   one row per zero-flow anchor and sensor: the offset removed there and the
   corrections (a, b) at that time. It used to group the readings by their

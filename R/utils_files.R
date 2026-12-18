@@ -17,6 +17,42 @@ session_dir <- function(session = shiny::getDefaultReactiveDomain()) {
   normalizePath(path, winslash = "/", mustWork = TRUE)
 }
 
+#' Keep uploaded files under their own names
+#'
+#' Shiny saves uploads as `0.bin`, `1.bin`, ... Each upload is copied into a
+#' folder of its own under its original name, so the readers see the real
+#' names: the parts of a split file are recognised, and the file's name is
+#' what the imported data record.
+#'
+#' @param files The value of a `fileInput()`: a data frame with `name` and
+#'   `datapath`.
+#' @param session Shiny session.
+#' @return Paths of the copies, in the order of `files`.
+#' @keywords internal
+#' @noRd
+stage_uploads <- function(files, session = shiny::getDefaultReactiveDomain()) {
+  dir <- tempfile("upload_", tmpdir = session_dir(session))
+  dir.create(dir)
+  dest <- file.path(dir, basename(files$name))
+  ok <- file.copy(files$datapath, dest, overwrite = TRUE)
+  if (!all(ok)) stop("Could not prepare the uploaded file(s) for reading.", call. = FALSE)
+  normalizePath(dest, winslash = "/", mustWork = TRUE)
+}
+
+#' Is a file name one part of a split file?
+#'
+#' Names such as `SFM1B70P_part2.bin`, as `sapfluxr::find_file_parts()`
+#' recognises them.
+#'
+#' @param name File name(s).
+#' @return Logical vector.
+#' @keywords internal
+#' @noRd
+is_file_part <- function(name) {
+  grepl("^.+[_ .-]part[_ -]?[0-9]+(\\.[A-Za-z0-9]+)*$", basename(name),
+        ignore.case = TRUE, perl = TRUE)
+}
+
 #' Replace the file path in an imported table's recorded call
 #'
 #' Readers record the call that re-reads the file. For an upload, that path is
