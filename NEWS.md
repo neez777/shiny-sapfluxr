@@ -38,6 +38,12 @@ tagged `legacy-app-0.6.0`.
   as one, through `sapfluxr::read_heat_pulse()`; choosing one part alone gives
   a note saying how to read them all. Uploads are now read under their own
   file names rather than Shiny's `0.bin`, so the data record the real names.
+* The exported script's zip holds the analysis settings too
+  (`<tree>_settings.yaml`, read by the script's `sapflow(config = )`), so a
+  rerun uses the settings of the original analysis even after the package
+  defaults change. The script starts with `check_settings()`, which warns
+  when the installed sapfluxr differs from the version the analysis was run
+  with.
 * The Spacing correction page's Offsets table lists, for the gradient model,
   one row per zero-flow anchor and sensor: the offset removed there and the
   corrections (a, b) at that time. It used to group the readings by their

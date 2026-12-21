@@ -124,12 +124,24 @@ test_that("the script uses bare file names for session settings", {
   script <- app_script(x, dir)
   expect_true(any(grepl('wood = "Sample_Wood_Config.yml"', script, fixed = TRUE)))
   expect_false(any(grepl(dir, script, fixed = TRUE)))
-  expect_identical(basename(script_settings_files(x, dir)), "Sample_Wood_Config.yml")
+  expect_setequal(basename(script_settings_files(x, dir)),
+                  c("Sample_Wood_Config.yml", "t1_settings.yaml"))
+  # The analysis settings are pinned in a file next to the script, and the
+  # script checks the version and defaults it runs with.
+  expect_true(any(grepl('config = "t1_settings.yaml"', script, fixed = TRUE)))
+  expect_true(any(grepl('^check_settings\\(version = .*settings_file = "t1_settings.yaml"\\)$',
+                        script)))
+  expect_identical(yaml::read_yaml(file.path(dir, "t1_settings.yaml")), x$config)
 
   zipfile <- tempfile(fileext = ".zip")
   write_script_zip(x, zipfile, dir)
   contents <- zip::zip_list(zipfile)$filename
-  expect_setequal(contents, c("t1_analysis.R", "Sample_Wood_Config.yml", "README.txt"))
+  expect_setequal(contents, c("t1_analysis.R", "Sample_Wood_Config.yml", "t1_settings.yaml",
+                              "README.txt"))
+  unzipped <- tempfile("unzipped_")
+  zip::unzip(zipfile, exdir = unzipped)
+  readme <- readLines(file.path(unzipped, "README.txt"))
+  expect_true(any(grepl("t1_settings.yaml", readme, fixed = TRUE)))
 })
 
 test_that("small formatting helpers", {

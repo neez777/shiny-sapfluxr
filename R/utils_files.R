@@ -146,6 +146,9 @@ combine_series <- function(parts) {
 
 #' The analysis script with session paths made relative
 #'
+#' The analysis settings the script reads are written to the session folder
+#' (`script_settings_name()`), so the zip carries them with the script.
+#'
 #' @param x A `sapflow` object.
 #' @param dir The session folder.
 #' @param plots Lines of the Plots section (`plot_script_lines()`), added at
@@ -154,7 +157,8 @@ combine_series <- function(parts) {
 #' @keywords internal
 #' @noRd
 app_script <- function(x, dir = session_dir(), plots = character(0)) {
-  lines <- unclass(sapfluxr::write_script(x))
+  settings <- file.path(dir, script_settings_name(x))
+  lines <- unclass(sapfluxr::write_script(x, settings_file = settings))
   lines <- gsub(paste0(dir, "/"), "", lines, fixed = TRUE)
   c(lines[1:2],
     "# Exported from the sapfluxr app. Put the data files and any YAML files",
@@ -163,16 +167,27 @@ app_script <- function(x, dir = session_dir(), plots = character(0)) {
     plots)
 }
 
+#' File name of the analysis settings written for the script
+#'
+#' @param x A `sapflow` object.
+#' @return File name, from the tree name.
+#' @keywords internal
+#' @noRd
+script_settings_name <- function(x) {
+  paste0(make_file_stem(x$tree$tree_id), "_settings.yaml")
+}
+
 #' Settings files the script refers to
 #'
 #' @param x A `sapflow` object.
 #' @param dir The session folder.
-#' @return Paths of YAML files in the session folder named in the history.
+#' @return Paths of YAML files in the session folder named in the script: the
+#'   probe and wood files and the analysis settings.
 #' @keywords internal
 #' @noRd
 script_settings_files <- function(x, dir = session_dir()) {
+  script <- paste(app_script(x, dir), collapse = "\n")
   files <- list.files(dir, pattern = "\\.ya?ml$", full.names = TRUE)
-  script <- paste(unclass(sapfluxr::write_script(x)), collapse = "\n")
   files[vapply(basename(files), function(f) grepl(f, script, fixed = TRUE), logical(1))]
 }
 
