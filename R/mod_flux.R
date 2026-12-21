@@ -18,14 +18,14 @@ mod_flux_ui <- function(id) {
           ns("temperature"),
           label_help(
             "Wood temperature for Z",
-            "Z converts heat velocity to sap flux density and depends a little on wood temperature (Becker and Edwards 1999). Constant uses the factor already in the wood properties; fixed evaluates it at the temperature you give; pre-pulse evaluates it for each pulse from the wood temperature measured before the pulse."
+            "Z converts heat velocity to sap flux density and depends a little on wood temperature (Becker and Edwards 1999). Pre-pulse evaluates it for each pulse from the wood temperature measured before the pulse; fixed evaluates it at the temperature you give; constant uses the factor already in the wood properties. Velocities imported without a pre-pulse temperature start at constant."
           ),
           choices = c(
-            "Constant (from the wood properties)" = "constant",
+            "Each pulse's pre-pulse temperature" = "dynamic",
             "Fixed wood temperature" = "static",
-            "Each pulse's pre-pulse temperature" = "dynamic"
+            "Constant (from the wood properties)" = "constant"
           ),
-          selected = "constant"
+          selected = "dynamic"
         ),
         shiny::conditionalPanel(
           condition = "input.temperature == 'static'",
@@ -243,6 +243,30 @@ mod_flux_server <- function(id, project, status) {
       }
       shown_measured(m)
     })
+
+    # Each pulse's pre-pulse temperature is the default. Velocities without
+    # one (some imported files) switch to the constant factor, and back when
+    # a record with pre-pulse temperatures is loaded, unless the choice was
+    # changed by hand in between.
+    prepulse_known <- shiny::reactiveVal(NA)
+    switched_to_constant <- shiny::reactiveVal(FALSE)
+    shiny::observe({
+      known <- has_prepulse_temperature(project())
+      if (is.na(known) || identical(known, shiny::isolate(prepulse_known()))) return()
+      prepulse_known(known)
+      current <- shiny::isolate(input$temperature)
+      if (!known && identical(current, "dynamic")) {
+        shiny::updateRadioButtons(session, "temperature", selected = "constant")
+        switched_to_constant(TRUE)
+      } else if (known && identical(current, "constant") &&
+                 shiny::isolate(switched_to_constant())) {
+        shiny::updateRadioButtons(session, "temperature", selected = "dynamic")
+        switched_to_constant(FALSE)
+      }
+    })
+    shiny::observeEvent(input$temperature, {
+      if (!identical(input$temperature, "constant")) switched_to_constant(FALSE)
+    }, ignoreInit = TRUE)
 
     shiny::observeEvent(input$run_density, {
       temp_mode <- input$temperature

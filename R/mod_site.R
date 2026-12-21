@@ -121,6 +121,11 @@ mod_site_server <- function(id, demo = shiny::reactive(FALSE)) {
       if (!report_conditions(result)) return(invisible(NULL))
       wood <- result$value
       tree_yaml(list(path = path, name = name, file = file, wood = wood))
+      # A YAML downloaded from the Wood and tree page records the tree name.
+      saved_id <- tryCatch(yaml::read_yaml(path)$metadata$tree_id, error = function(e) NULL)
+      if (is.character(saved_id) && length(saved_id) == 1L && nzchar(saved_id)) {
+        shiny::updateTextInput(session, "tree_id", value = saved_id)
+      }
       loc <- wood$site_location
       if (is.list(loc) && !is.null(loc$latitude) && !is.null(loc$longitude)) {
         zone <- loc$timezone

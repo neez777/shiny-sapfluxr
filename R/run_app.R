@@ -252,7 +252,7 @@ app_server <- function(input, output, session) {
     })
   )
   wood <- mod_wood_server(
-    "wood", tree_yaml = site$tree_yaml,
+    "wood", tree_yaml = site$tree_yaml, site = site$site, tree_id = site$tree_id,
     probe_cfg = shiny::reactive({
       p <- probe()
       if (is.null(p)) NULL else p$cfg

@@ -38,6 +38,19 @@ tagged `legacy-app-0.6.0`.
   as one, through `sapfluxr::read_heat_pulse()`; choosing one part alone gives
   a note saying how to read them all. Uploads are now read under their own
   file names rather than Shiny's `0.bin`, so the data record the real names.
+* The wood YAML downloaded from the Wood and tree page records the tree name
+  (`metadata: tree_id`) and the site location set on the Site page, and
+  loading that file on the Site page fills them in again. Wood entered by
+  hand starts at a representative wood temperature of 20 °C, the value
+  sapfluxr uses when none is given, instead of an empty box. It also starts
+  with the wound sizes sapfluxr assumes when a wood file has none: a 2.0 mm
+  drill bit and 0.3 mm of wound tissue added on each side.
+* The Quality page's rapid-change check (sapfluxr's `flag_quality()`)
+  no longer flags the reading after a spike, so a lone spike is one reading
+  and is filled at the default gap length.
+* On the Water use page, "Wood temperature for Z" lists each pulse's
+  pre-pulse temperature first and starts with it chosen. Velocities imported
+  without a pre-pulse temperature start at the constant factor instead.
 * The exported script's zip holds the analysis settings too
   (`<tree>_settings.yaml`, read by the script's `sapflow(config = )`), so a
   rerun uses the settings of the original analysis even after the package

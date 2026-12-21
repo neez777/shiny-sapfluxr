@@ -122,8 +122,9 @@ wood_has_wound_growth <- function(cfg) {
 
 #' Starting configuration for manual wood entry
 #'
-#' Uses only the `wood_constants` and `quality_thresholds` sections from the
-#' `generic_sw` preset.
+#' Uses the `wood_constants` and `quality_thresholds` sections from the
+#' `generic_sw` preset, with its wood temperature, drill bit diameter and
+#' wound addition.
 #'
 #' @return Wood configuration list.
 #' @keywords internal
@@ -138,9 +139,43 @@ wood_manual_base <- function() {
   }
   list(
     metadata = list(config_name = "Wood entered by hand"),
+    # The preset's representative wood temperature, which sapfluxr also uses
+    # when none is given.
+    wood_property = list(temperature = sw$wood_property$temperature %||% 20),
+    # The drill bit and the wound tissue added on each side (about 0.3 mm),
+    # the values sapfluxr uses when a wood file has no wound section.
+    wound_correction = list(
+      drill_bit_diameter_mm = sw$wound_correction$drill_bit_diameter_mm %||% 2,
+      wound_addition_mm = sw$wound_correction$wound_addition_mm %||% 0.3
+    ),
     wood_constants = sw$wood_constants,
     quality_thresholds = sw$quality_thresholds
   )
+}
+
+#' Add the tree name and site location to wood settings
+#'
+#' The downloaded YAML records the tree and site set on the Site page, so
+#' loading it there again fills them in.
+#'
+#' @param cfg Wood configuration list.
+#' @param tree_id Tree name, or `NULL`.
+#' @param site `NULL` or the Site page's location: a list with `latitude`,
+#'   `longitude` and `timezone`.
+#' @return `cfg` with `metadata$tree_id` and `site_location` set when given.
+#' @keywords internal
+#' @noRd
+wood_tree_details <- function(cfg, tree_id = NULL, site = NULL) {
+  if (!is.list(cfg$metadata)) cfg$metadata <- list()
+  if (is.character(tree_id) && length(tree_id) == 1L && !is.na(tree_id) &&
+      nzchar(trimws(tree_id))) {
+    cfg$metadata$tree_id <- trimws(tree_id)
+  }
+  if (is.list(site) && is.numeric(site$latitude) && is.numeric(site$longitude)) {
+    cfg$site_location <- list(latitude = site$latitude, longitude = site$longitude,
+                              timezone = site$timezone)
+  }
+  cfg
 }
 
 #' Derive wood properties via sapfluxr from a configuration list
@@ -319,12 +354,16 @@ mod_wood_ui <- function(id) {
 #'   from the Site page.
 #' @param probe_cfg Reactive returning the current probe configuration list, or
 #'   `NULL`.
+#' @param site,tree_id Reactives from the Site page: the location (or `NULL`)
+#'   and the tree name, written into the downloaded YAML.
 #' @return Reactive returning `NULL` when no wood settings are active, or
 #'   `list(cfg, name, preset, file, edited)`.
 #' @keywords internal
 #' @noRd
 mod_wood_server <- function(id, tree_yaml = shiny::reactive(NULL),
-                            probe_cfg = shiny::reactive(NULL)) {
+                            probe_cfg = shiny::reactive(NULL),
+                            site = shiny::reactive(NULL),
+                            tree_id = shiny::reactive(NULL)) {
   shiny::moduleServer(id, function(input, output, session) {
     fields <- wood_fields()
     method1_keys <- c("fresh_weight_g", "dry_weight_g", "fresh_volume_cm3")
@@ -626,9 +665,8 @@ mod_wood_server <- function(id, tree_yaml = shiny::reactive(NULL),
           notify("There are no wood settings to download.", "warning")
           return()
         }
-        out <- cur$cfg
+        out <- wood_tree_details(cur$cfg, tree_id(), site())
         out$derived_properties <- NULL
-        if (!is.list(out$metadata)) out$metadata <- list()
         out$metadata$created_date <- format(Sys.Date(), "%Y-%m-%d")
         yaml::write_yaml(out, file)
       }

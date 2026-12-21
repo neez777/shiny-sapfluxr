@@ -116,3 +116,38 @@ test_that("the analysis follows the inputs until a step has run", {
     expect_false(analysis$stale())
   })
 })
+
+test_that("the wood YAML download records the tree name and site location", {
+  skip_on_cran()
+  saved <- NULL
+  shiny::testServer(app_server, {
+    session$setInputs(`site-tree_id` = "CB15-T2", `site-latitude` = -22.6,
+                      `site-longitude` = 118.0, `site-timezone` = "Australia/Perth")
+    session$setInputs(`site-apply` = 1, `wood-source` = "manual")
+    # Wood entered by hand starts at the usual wood temperature.
+    expect_equal(wood()$cfg$wood_property$temperature, 20)
+    # And with the drill bit and about 0.3 mm of wound tissue on each side.
+    expect_equal(wood()$cfg$wound_correction$drill_bit_diameter_mm, 2)
+    expect_equal(wood()$cfg$wound_correction$wound_addition_mm, 0.3)
+    session$setInputs(`wood-dbh` = 40)
+    saved <<- yaml::read_yaml(output$`wood-download`)
+    expect_identical(saved$metadata$tree_id, "CB15-T2")
+    expect_equal(saved$site_location$latitude, -22.6)
+    expect_equal(saved$site_location$longitude, 118.0)
+    expect_identical(saved$site_location$timezone, "Australia/Perth")
+    expect_equal(saved$tree_measurements$dbh, 40)
+    expect_equal(saved$wood_property$temperature, 20)
+  })
+
+  # Loaded again on the Site page, the file fills in the tree and the site.
+  f <- withr::local_tempfile(fileext = ".yaml")
+  yaml::write_yaml(saved, f)
+  shiny::testServer(app_server, {
+    session$setInputs(`site-yaml_file` = data.frame(name = "CB15-T2_wood.yaml", size = 1,
+                                                    type = "", datapath = f))
+    expect_equal(site$site()$latitude, -22.6)
+    expect_equal(wood()$cfg$tree_measurements$dbh, 40)
+  })
+  expect_null(wood_tree_details(list(), NULL, NULL)$site_location)
+  expect_null(wood_tree_details(list(), "  ", NULL)$metadata$tree_id)
+})

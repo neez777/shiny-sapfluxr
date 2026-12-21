@@ -170,6 +170,22 @@ analysis_methods <- function(x) {
   list(methods = sort(unique(v$method)), sensors = unique(v$sensor_position))
 }
 
+#' Whether the velocities carry a pre-pulse temperature
+#'
+#' Sap flux density can evaluate Z for each pulse only from
+#' `prepulse_temp_c`, which some imported velocity files lack.
+#'
+#' @param x A `sapflow` object or `NULL`.
+#' @return `NA` when there are no velocities yet, else `TRUE` when any
+#'   velocity has a pre-pulse temperature.
+#' @keywords internal
+#' @noRd
+has_prepulse_temperature <- function(x) {
+  if (is.null(x) || is.null(x$velocity)) return(NA)
+  v <- x$velocity
+  "prepulse_temp_c" %in% names(v) && any(is.finite(v$prepulse_temp_c))
+}
+
 #' Methods offered for water use and on the Explore page
 #'
 #' The velocity methods, with sDMA first when [sapfluxr::apply_sdma()] has
