@@ -20,26 +20,91 @@ test_that("a tree YAML loaded on the Site page is used for the wood and tree", {
   })
 })
 
-test_that("edited settings are written to YAML for the script", {
+test_that("edited settings are given as changes to the original file", {
   skip_on_cran()
   shiny::testServer(app_server, {
     session$setInputs(demo_mode = TRUE, `site-load_example` = 1)
-    session$setInputs(`wood-dbh` = 50)
+    session$setInputs(`wood-dbh` = 50, `wood-temperature` = 18)
     w <- wood()
     expect_true(w$edited)
     expect_equal(w$cfg$tree_measurements$dbh, 50)
 
-    dir <- tempfile("settings_")
+    dir <- normalizePath(tempfile("settings_"), winslash = "/", mustWork = FALSE)
     dir.create(dir)
-    path <- settings_file_arg(w, "wood", "jarrah 1", dir)
-    expect_identical(basename(path), "jarrah_1_wood.yaml")
-    saved <- yaml::read_yaml(path)
-    expect_equal(saved$tree_measurements$dbh, 50)
-    expect_match(saved$metadata$config_name, "edited in the app")
+    object <- settings_arg(w, "wood", "jarrah 1", dir)
+    expect_s3_class(object, "WoodProperties")
+    expect_equal(object$tree_measurements$dbh, 50)
+    expect_equal(object$wood_property$temperature, 18)
+    # The original goes with the script; no edited copy is made.
+    expect_identical(list.files(dir), "Sample_Wood_Config.yml")
+
+    velocity <- data.frame(datetime = as.POSIXct("2024-10-03", tz = "UTC"), pulse_id = 1L,
+                           method = "HRM", sensor_position = "outer", vh_raw_cm_hr = 1)
+    x <- sapfluxr::sapflow(velocity = velocity, wood = object)
+    script <- gsub(" +", " ", paste(app_script(x, dir), collapse = " "))
+    expect_match(script, "overrides = list(temperature = 18)", fixed = TRUE)
+    expect_match(script, "tree_overrides = list(dbh = 50)", fixed = TRUE)
+    expect_match(script, '"Sample_Wood_Config.yml"', fixed = TRUE)
+    expect_true("Sample_Wood_Config.yml" %in% basename(script_settings_files(x, dir)))
 
     # Unedited settings keep the preset name or the file's own name.
-    expect_identical(settings_file_arg(probe(), "probe", "jarrah 1", dir), "symmetrical")
+    expect_identical(settings_arg(probe(), "probe", "jarrah 1", dir), "symmetrical")
   })
+})
+
+test_that("an edited preset is loaded by name, with the change", {
+  skip_on_cran()
+  preset <- system.file("configurations", "probe_symmetrical.yaml", package = "sapfluxr")
+  cfg <- yaml::read_yaml(preset)
+  cfg$probe$needle_diameter <- 1.5
+  dir <- tempfile("settings_")
+  dir.create(dir)
+  probe <- settings_arg(list(cfg = cfg, name = "symmetrical", preset = "symmetrical",
+                             file = preset, edited = TRUE), "probe", "t1", dir)
+  expect_s3_class(probe, "ProbeConfiguration")
+  expect_identical(
+    deparse(probe$source_call),
+    'load_probe_config("symmetrical", custom_params = list(needle_diameter = 1.5))'
+  )
+  expect_length(list.files(dir), 0)
+})
+
+test_that("settings with no original, or that can't be given as changes, are written in full", {
+  skip_on_cran()
+  dir <- tempfile("settings_")
+  dir.create(dir)
+  by_hand <- list(cfg = wood_manual_base(), name = "Entered by hand", preset = NULL,
+                  file = NULL, edited = TRUE)
+  path <- settings_arg(by_hand, "wood", "jarrah 1", dir)
+  expect_identical(basename(path), "jarrah_1_wood.yaml")
+  expect_match(yaml::read_yaml(path)$metadata$config_name, "by hand")
+
+  # Derived properties in the file that don't match its measurements: the page
+  # shows recalculated ones, so the analysis uses those too.
+  file <- system.file("extdata", "Sample_Wood_Config.yml", package = "sapfluxr")
+  cfg <- yaml::read_yaml(file)
+  cfg$derived_properties <- list(sap_flux_conversion_factor = 0.1)
+  stale <- file.path(dir, "stale.yaml")
+  yaml::write_yaml(cfg, stale)
+  cfg$tree_measurements$dbh <- 50
+  path <- settings_arg(list(cfg = cfg, name = "tree.yaml", preset = NULL, file = stale,
+                            edited = TRUE), "wood", "jarrah 1", dir)
+  expect_identical(basename(path), "jarrah_1_wood.yaml")
+  saved <- yaml::read_yaml(path)
+  expect_equal(saved$tree_measurements$dbh, 50)
+  expect_null(saved$derived_properties)
+  expect_match(saved$metadata$config_name, "edited in the app")
+})
+
+test_that("settings_changed() lists changes by name", {
+  was <- list(a = list(x = 1L, y = "b"), b = list(z = 2, sapwood_area = 3),
+              derived_properties = list(k = 1))
+  now <- list(a = list(x = 1), b = list(z = 3), c = list(new = "n"))
+  expect_identical(settings_changed(was, now),
+                   list(values = list(y = NULL, z = 3, new = "n"), section = c("a", "b", "c")))
+  # The same name changed in two sections can't be given by name.
+  expect_null(settings_changed(list(a = list(x = 1), b = list(x = 1)),
+                               list(a = list(x = 2), b = list(x = 2))))
 })
 
 test_that("the wood page calculates the derived properties", {

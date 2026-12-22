@@ -648,7 +648,7 @@ mod_wood_server <- function(id, tree_yaml = shiny::reactive(NULL),
     output$edited_note <- shiny::renderUI({
       cur <- current()
       if (is.null(cur) || !isTRUE(cur$edited)) return(NULL)
-      help_text("Edited in the app: the analysis uses these settings, saved with the script download.")
+      help_text("Edited in the app: the analysis and the exported script use these settings.")
     })
 
     output$download <- shiny::downloadHandler(

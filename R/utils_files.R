@@ -3,8 +3,9 @@
 
 #' Folder for files written during this session
 #'
-#' Wood and probe settings edited in the app are written here as YAML, so the
-#' exported script can read them from files of the same name.
+#' The wood and probe files loaded in the app are copied here, and settings
+#' entered by hand are written here as YAML, so the exported script can read
+#' them from files of the same name.
 #'
 #' @param session Shiny session.
 #' @return Path with forward slashes; the folder exists.

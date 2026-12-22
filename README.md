@@ -56,4 +56,4 @@ If the installed sapfluxr is older than the app needs, `app.R` loads the sapflux
 
 ## The reproducible script
 
-The script is built from the analysis history recorded by sapfluxr, not written by the app, so it always matches what was run. Uploaded files appear under their original names. Probe or wood settings edited in the app are saved as YAML files that come with the script in the download.
+The script is built from the analysis history recorded by sapfluxr, not written by the app, so it always matches what was run. Uploaded files appear under their original names. Each step shows the settings it used. Probe or wood settings edited in the app are written as changes to the preset or YAML file you loaded, which comes with the script in the download; settings entered by hand are saved as a YAML file of their own.

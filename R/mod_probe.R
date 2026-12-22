@@ -468,7 +468,7 @@ mod_probe_server <- function(id,
           "background: #d9edf7; color: #31708f;"
         ),
         shiny::icon("info-circle"),
-        " Edited in the app: the analysis uses these settings, saved with the script download."
+        " Edited in the app: the analysis and the exported script use these settings."
       )
     })
 

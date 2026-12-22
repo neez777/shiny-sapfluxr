@@ -129,8 +129,8 @@ test_that("the script uses bare file names for session settings", {
   # The analysis settings are pinned in a file next to the script, and the
   # script checks the version and defaults it runs with.
   expect_true(any(grepl('config = "t1_settings.yaml"', script, fixed = TRUE)))
-  expect_true(any(grepl('^check_settings\\(version = .*settings_file = "t1_settings.yaml"\\)$',
-                        script)))
+  expect_true(any(grepl('check_settings\\([^)]*settings_file = "t1_settings.yaml" *\\)',
+                        paste(script, collapse = " "))))
   expect_identical(yaml::read_yaml(file.path(dir, "t1_settings.yaml")), x$config)
 
   zipfile <- tempfile(fileext = ".zip")

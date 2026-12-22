@@ -339,8 +339,9 @@ shot("explore")
 
 Downloads the results tables, the full analysis object, and a script with its
 settings files. The script is written from the analysis history, so it always
-matches what was run, and it includes only the settings you changed from the
-defaults. Running it in R repeats the analysis from your data files.
+matches what was run, and each step shows the settings it used. A probe or
+wood value you edited appears as a change to the preset or file you loaded.
+Running it in R repeats the analysis from your data files.
 
 The script can also redraw your plots. Under each plot, next to **Data
 (CSV)**, is a **Recreate in R** button (under the Explore figures it sits next

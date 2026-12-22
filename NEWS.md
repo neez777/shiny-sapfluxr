@@ -20,8 +20,14 @@ tagged `legacy-app-0.6.0`.
   calculated in the app itself.
 * The reproducible script comes from `sapfluxr::write_script()`, built from
   the analysis history, so it always matches what was run. The download is a
-  zip with the script, any probe or wood YAML edited in the app, and a README
-  listing the data files.
+  zip with the script, the probe, wood and analysis settings files it reads, and
+  a README listing the data files.
+* The script shows what you changed. A probe or wood value edited in the app is
+  written as a change to the preset or YAML file you loaded, for example
+  `load_wood_properties("my_tree.yaml", tree_overrides = list(dbh = 48.3))`, and
+  your original file goes in the download. It used to name a new copy, with
+  nothing to say which value was different. Every step also lists the settings
+  it used, including those left at their defaults.
 * Running a step again removes the results of later steps, and each page says
   whether its step has run, is ready, or can't run and why
   (`sapfluxr::pipeline_status()`).
