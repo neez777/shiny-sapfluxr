@@ -15,7 +15,7 @@
 #'
 #' A preset used unchanged is passed by name. A YAML file used unchanged is
 #' copied into the session folder under its own name. Edited settings, or
-#' settings entered by hand, are written to `<tree>_<what>.yml` there.
+#' settings entered by hand, are written to `<tree>_<what>.yaml` there.
 #'
 #' @param setting `NULL` or the list returned by `mod_probe_server()` or
 #'   `mod_wood_server()`: `cfg`, `name`, `preset`, `file`, `edited`.
@@ -41,7 +41,7 @@ settings_file_arg <- function(setting, what, tree_id, dir = session_dir()) {
   if (!grepl("(edited in the app)", name, fixed = TRUE) && !grepl("by hand", name, fixed = TRUE)) {
     cfg$metadata$config_name <- paste0(name, " (edited in the app)")
   }
-  path <- file.path(dir, paste0(make_file_stem(tree_id), "_", what, ".yml"))
+  path <- file.path(dir, paste0(make_file_stem(tree_id), "_", what, ".yaml"))
   yaml::write_yaml(cfg, path)
   path
 }

@@ -32,7 +32,7 @@ test_that("edited settings are written to YAML for the script", {
     dir <- tempfile("settings_")
     dir.create(dir)
     path <- settings_file_arg(w, "wood", "jarrah 1", dir)
-    expect_identical(basename(path), "jarrah_1_wood.yml")
+    expect_identical(basename(path), "jarrah_1_wood.yaml")
     saved <- yaml::read_yaml(path)
     expect_equal(saved$tree_measurements$dbh, 50)
     expect_match(saved$metadata$config_name, "edited in the app")

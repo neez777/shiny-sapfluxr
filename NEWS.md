@@ -58,6 +58,8 @@ tagged `legacy-app-0.6.0`.
   8 mm; the other modelled spacings are in sapfluxrwound.
 * sapfluxr no longer has compiled code, so installing the app from GitHub
   doesn't need Rtools.
+* Probe and wood settings entered in the app are saved with the exported script
+  as `.yaml` files, like the other settings files (they were `.yml`).
 * The exported script's zip holds the analysis settings too
   (`<tree>_settings.yaml`, read by the script's `sapflow(config = )`), so a
   rerun uses the settings of the original analysis even after the package
