@@ -51,6 +51,13 @@ tagged `legacy-app-0.6.0`.
 * On the Water use page, "Wood temperature for Z" lists each pulse's
   pre-pulse temperature first and starts with it chosen. Velocities imported
   without a pre-pulse temperature start at the constant factor instead.
+* The Probe and Wound pages say when sapfluxr has no wound coefficients for the
+  probe's needle spacing or diameter, and show the R commands that make them
+  with the new sapfluxrwound package. The Wound page loads the coefficient file,
+  and the script's zip includes it. The coefficient list now has 5, 6, 7.5 and
+  8 mm; the other modelled spacings are in sapfluxrwound.
+* sapfluxr no longer has compiled code, so installing the app from GitHub
+  doesn't need Rtools.
 * The exported script's zip holds the analysis settings too
   (`<tree>_settings.yaml`, read by the script's `sapflow(config = )`), so a
   rerun uses the settings of the original analysis even after the package

@@ -203,6 +203,22 @@ probe_form_group <- function(ns, heading, fields, ids, help = NULL) {
   )
 }
 
+#' Wound coefficient note for probe settings
+#'
+#' @param probe The `probe` part of a probe configuration.
+#' @return UI, or `NULL` when the probe is covered, or its needle spacing is
+#'   missing or not the same on both sides (the coefficients are for
+#'   symmetrical probes).
+#' @keywords internal
+#' @noRd
+probe_wound_note <- function(probe) {
+  up <- num_or_null(probe$upstream_distance)
+  down <- num_or_null(probe$downstream_distance)
+  if (is.null(up) || is.null(down) || abs(up - down) > 1e-6) return(NULL)
+  needle <- num_or_null(probe$needle_diameter)
+  wound_coverage_note(tryCatch(sapfluxr::wound_coverage(up, needle), error = function(e) NULL))
+}
+
 #' Probe page UI
 #'
 #' @param id Module id.
@@ -269,6 +285,7 @@ mod_probe_ui <- function(id) {
           ns, "Needles and sensors", fields,
           c("diameter", "length", "needle_diameter", "inner_sensor", "outer_sensor", "heat_pulse_duration")
         ),
+        shiny::uiOutput(ns("wound_note")),
         shiny::uiOutput(ns("edited_note")),
         shiny::hr(),
         shiny::h5("Export"),
@@ -433,6 +450,13 @@ mod_probe_server <- function(id,
         file = b$file,
         edited = edited
       )
+    })
+
+    # Say straight away when the wound correction has no coefficients for the
+    # probe, so they can be made before the analysis reaches that step.
+    output$wound_note <- shiny::renderUI({
+      cur <- current()
+      if (is.null(cur)) NULL else probe_wound_note(cur$cfg$probe)
     })
 
     output$edited_note <- shiny::renderUI({

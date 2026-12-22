@@ -161,7 +161,7 @@ app_script <- function(x, dir = session_dir(), plots = character(0)) {
   lines <- unclass(sapfluxr::write_script(x, settings_file = settings))
   lines <- gsub(paste0(dir, "/"), "", lines, fixed = TRUE)
   c(lines[1:2],
-    "# Exported from the sapfluxr app. Put the data files and any YAML files",
+    "# Exported from the sapfluxr app. Put the data files and any settings files",
     "# from the download in the working directory before running it.",
     lines[-(1:2)],
     plots)
@@ -181,13 +181,15 @@ script_settings_name <- function(x) {
 #'
 #' @param x A `sapflow` object.
 #' @param dir The session folder.
-#' @return Paths of YAML files in the session folder named in the script: the
-#'   probe and wood files and the analysis settings.
+#' @return Paths of the files in the session folder named in the script: the
+#'   probe and wood files, the analysis settings and any wound coefficient
+#'   file. Uploaded data files are in folders of their own.
 #' @keywords internal
 #' @noRd
 script_settings_files <- function(x, dir = session_dir()) {
   script <- paste(app_script(x, dir), collapse = "\n")
-  files <- list.files(dir, pattern = "\\.ya?ml$", full.names = TRUE)
+  files <- list.files(dir, pattern = "\\.(ya?ml|csv)$", full.names = TRUE,
+                      ignore.case = TRUE)
   files[vapply(basename(files), function(f) grepl(f, script, fixed = TRUE), logical(1))]
 }
 

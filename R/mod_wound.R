@@ -80,16 +80,26 @@ mod_wound_ui <- function(id) {
           ns("coefficients"),
           label_help(
             "Coefficient table",
-            "Wound coefficients by probe needle spacing. The 5 mm and 6 mm tables are published by Burgess et al. (2001). For 6.5 to 10 mm they come from sapfluxr's numerical wound model, which reproduces the published tables, at the probe's needle diameter (1.0 to 2.0 mm). From the probe spacing uses the probe settings. For other probes, model coefficients in R with sapfluxr::model_wound_coefficients()."
+            "Wound coefficients by probe needle spacing. The 5 mm and 6 mm tables are published by Burgess et al. (2001). For 7.5 to 8 mm they come from a numerical wound model that reproduces the published tables, at the probe's needle diameter (1.0 to 2.0 mm). From the probe spacing uses the probe settings. For other probes, make a coefficient file in R with the sapfluxrwound package and load it here."
           ),
           choices = c(
             "From the probe spacing" = "",
             "5 mm spacing (Burgess et al. 2001)" = "5mm",
             "6 mm spacing (Burgess et al. 2001)" = "6mm",
-            stats::setNames(paste0(seq(6.5, 10, by = 0.5), "mm"),
-                            paste0(seq(6.5, 10, by = 0.5), " mm spacing (modelled)"))
+            "7.5 mm spacing (modelled)" = "7.5mm",
+            "8 mm spacing (modelled)" = "8mm",
+            "A coefficient file" = "file"
           ),
           selected = ""
+        ),
+        shiny::uiOutput(ns("coverage")),
+        shiny::fileInput(
+          ns("coefficient_file"),
+          label_help(
+            "Load a coefficient file",
+            "A .csv file saved by sapfluxrwound::save_wound_coefficients(). It is checked against the probe when the correction runs, and is included in the script download."
+          ),
+          accept = ".csv"
         ),
         shiny::actionButton(
           ns("run"),
@@ -296,13 +306,51 @@ mod_wound_server <- function(id, project, status) {
       wound_growth_ggplot(d, fixed = fixed)
     })
 
+    # A coefficient file is kept in the session folder under its own name, so
+    # the exported script can name it and the zip can carry it.
+    coefficient_path <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$coefficient_file, {
+      path <- tryCatch(keep_coefficient_file(input$coefficient_file, session_dir(session)),
+                       error = function(e) {
+                         notify(conditionMessage(e), "error")
+                         NULL
+                       })
+      if (is.null(path)) return()
+      coefficient_path(path)
+      shiny::updateSelectInput(session, "coefficients", selected = "file")
+    })
+
+    output$coverage <- shiny::renderUI({
+      if (identical(input$coefficients, "file")) {
+        path <- coefficient_path()
+        return(help_text(if (is.null(path)) {
+          "Load the coefficient file below."
+        } else {
+          paste0("Using ", basename(path), ".")
+        }))
+      }
+      if (!is.null(text_or_null(input$coefficients))) return(NULL)
+      x <- project()
+      if (is.null(x)) return(NULL)
+      wound_coverage_note(tryCatch(sapfluxr::wound_coverage(x), error = function(e) NULL),
+                          then = "Then load the file below.")
+    })
+
     shiny::observeEvent(input$run, {
       args <- wound_args()
       if (identical(input$diameter_source, "fixed") && is.null(args$wound_diameter)) {
         notify("Enter the wound diameter (cm).", type = "error")
         return()
       }
-      args <- c(args, list(math = input$math, coefficients = text_or_null(input$coefficients)))
+      coefficients <- text_or_null(input$coefficients)
+      if (identical(coefficients, "file")) {
+        coefficients <- coefficient_path()
+        if (is.null(coefficients)) {
+          notify("Load the coefficient file first.", type = "error")
+          return()
+        }
+      }
+      args <- c(args, list(math = input$math, coefficients = coefficients))
       run_step(project, "correct_wound", args, label = "Wound correction")
     })
 
@@ -359,6 +407,52 @@ mod_wound_server <- function(id, project, status) {
       help_text(wound_coefficients_label(x$tree$wound))
     })
   })
+}
+
+#' Keep an uploaded coefficient file
+#'
+#' @param upload The value of a `fileInput()`: `name` and `datapath`.
+#' @param dir The session folder.
+#' @return Path of the copy. An error when it isn't a coefficient file.
+#' @keywords internal
+#' @noRd
+keep_coefficient_file <- function(upload, dir = session_dir()) {
+  name <- basename(upload$name[1])
+  path <- file.path(dir, name)
+  # Checked under its own name first, so a bad file never replaces a good one.
+  check_dir <- tempfile("coefficients_")
+  dir.create(check_dir)
+  on.exit(unlink(check_dir, recursive = TRUE), add = TRUE)
+  check <- file.path(check_dir, name)
+  file.copy(upload$datapath[1], check)
+  sapfluxr::read_wound_coefficients(check)
+  if (!file.copy(check, path, overwrite = TRUE)) {
+    stop("Could not keep the coefficient file.", call. = FALSE)
+  }
+  path
+}
+
+#' Say when sapfluxr has no wound coefficients for a probe
+#'
+#' @param coverage The list from `sapfluxr::wound_coverage()`, or `NULL`.
+#' @param then What to do with the file, shown after the commands.
+#' @return UI, or `NULL` when the probe is covered.
+#' @keywords internal
+#' @noRd
+wound_coverage_note <- function(coverage, then = "Then load the file on the Wound page.") {
+  if (is.null(coverage) || identical(coverage$status, "covered")) return(NULL)
+  shiny::div(
+    class = "wound-coverage-note",
+    style = paste(
+      "padding: 8px 12px; border-radius: 4px; margin: 10px 0;",
+      "background: #fcf8e3; color: #6d5522;"
+    ),
+    shiny::icon("exclamation-triangle"),
+    " ", coverage$message, " In R, run:",
+    shiny::tags$pre(style = "margin: 8px 0; white-space: pre-wrap;",
+                    paste(coverage$code, collapse = "\n")),
+    then
+  )
 }
 
 #' Describe the wound coefficients a correction used

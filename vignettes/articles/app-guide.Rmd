@@ -275,6 +275,11 @@ for the probe spacing and the wound diameter. The wound can be fixed or grow
 over the deployment, and goes back to its starting size when the probe is
 reinstalled.
 
+The coefficients cover needle spacings of 5, 6 and 7.5 to 8 mm. For another
+symmetrical probe, the Probe and Wound pages show the R commands that make a
+coefficient file with the sapfluxrwound package. Load that file on the Wound
+page; the script download includes it.
+
 ```{r}
 shot("wound")
 ```

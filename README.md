@@ -36,8 +36,6 @@ if (!require(remotes)) install.packages("remotes")
 remotes::install_github("neez777/shiny-sapfluxr")
 ```
 
-sapfluxr includes compiled C++ code, so building it needs [Rtools](https://cran.r-project.org/bin/windows/Rtools/) on Windows (the version matching your R) or the Xcode Command Line Tools on macOS (`xcode-select --install`).
-
 Then start the app:
 
 ``` r

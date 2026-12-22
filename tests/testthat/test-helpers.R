@@ -214,9 +214,9 @@ test_that("plot commands are written as sapfluxr calls", {
 
 test_that("wound_coefficients_label() names the source, spacing and needles", {
   expect_identical(
-    wound_coefficients_label(list(coefficients_source = "sapfluxr wound model",
+    wound_coefficients_label(list(coefficients_source = "sapfluxrwound 0.1.0",
                                   spacing_mm = 7.5, needle_diameter_mm = 1.27)),
-    "Coefficients: sapfluxr wound model, 7.5 mm spacing, 1.27 mm needles."
+    "Coefficients: sapfluxrwound 0.1.0, 7.5 mm spacing, 1.27 mm needles."
   )
   expect_identical(
     wound_coefficients_label(list(coefficients_source = "user-supplied table",
