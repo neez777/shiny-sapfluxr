@@ -1,79 +1,42 @@
 # Probe-in-tree geometry, diagrams and Shiny module shared by the Probe and
-# Wood and tree pages.
-
-#' Coerce a YAML value to a finite numeric scalar
-#'
-#' @param x Value from a parsed YAML list.
-#' @param default Fallback when `x` is missing, `NULL`, empty or non-numeric.
-#' @return Numeric scalar.
-#' @keywords internal
-#' @noRd
-as_num <- function(x, default = NA_real_) {
-  if (is.null(x) || length(x) == 0) return(default)
-  val <- suppressWarnings(as.numeric(x[[1]]))
-  if (length(val) == 0 || is.na(val) || !is.finite(val)) default else val
-}
+# Tree pages.
 
 #' Probe and tree geometry for diagrams and sensor placement checks
 #'
-#' Computes probe needle and sensor depths from a probe configuration list and,
-#' when tree measurements are available, maps each sensor to bark, sapwood or
-#' heartwood.
+#' Computes probe needle and sensor depths from the probe settings and, when the
+#' tree's size is known, maps each sensor to bark, sapwood or heartwood.
 #'
-#' @param probe_cfg List read from a probe YAML configuration, or `NULL`.
-#' @param wood_cfg List read from a wood and tree YAML configuration, or `NULL`.
+#' @param probe Probe settings, or `NULL`.
+#' @param tree Tree settings, or `NULL`.
 #' @return Named list of geometry and tissue placement values (with `complete`
-#'   and `missing`), or `NULL` when `probe_cfg` is `NULL`.
+#'   and `missing`), or `NULL` when `probe` is `NULL`.
 #' @keywords internal
 #' @noRd
-probe_tree_geometry <- function(probe_cfg, wood_cfg = NULL) {
-  if (is.null(probe_cfg)) return(NULL)
+probe_tree_geometry <- function(probe, tree = NULL) {
+  if (is.null(probe)) return(NULL)
+  probe_name <- probe$name
+  heat_pulse_duration <- probe$heat_pulse_duration_s
 
-  p <- if (is.list(probe_cfg)) probe_cfg$probe %||% list() else list()
-  meta <- if (is.list(probe_cfg)) probe_cfg$metadata %||% list() else list()
-  probe_name <- if (is.character(meta$config_name) && length(meta$config_name) > 0 &&
-                    nzchar(trimws(meta$config_name[[1]]))) {
-    trimws(meta$config_name[[1]])
-  } else {
-    NULL
-  }
-
-  heater_pos_mm <- as_num(p$heater_position, 0)
-  upstream_mm <- abs(as_num(p$upstream_distance, 5))
-  downstream_mm <- abs(as_num(p$downstream_distance, 5))
-  probe_length_mm <- as_num(p$length, 35)
-  probe_diameter_mm <- as_num(p$diameter, as_num(p$needle_diameter, 1.27))
-  inner_sensor_mm <- as_num(p$inner_sensor, 7.5)
-  outer_sensor_mm <- as_num(p$outer_sensor, 22.5)
-  spacer_thickness_mm <- max(0, as_num(p$spacer_thickness, 0))
-  heat_pulse_duration <- as_num(p$heat_pulse_duration, NA_real_)
-
-  heater_position_cm <- heater_pos_mm / 10
-  upstream_dist <- upstream_mm / 10
-  downstream_dist <- downstream_mm / 10
-  probe_length_cm <- probe_length_mm / 10
-  probe_diameter_cm <- probe_diameter_mm / 10
-  spacer_thickness_cm <- spacer_thickness_mm / 10
+  upstream_dist <- probe$upstream_distance_mm / 10
+  downstream_dist <- probe$downstream_distance_mm / 10
+  probe_length_cm <- probe$needle_length_mm / 10
+  probe_diameter_cm <- probe$needle_diameter_mm / 10
+  spacer_thickness_cm <- probe$spacer_thickness_mm / 10
   max_spacing <- max(upstream_dist, downstream_dist)
 
   # Sensor depths in cm from the shaved bark surface at the probe site
-  outer_sensor_depth <- (probe_length_mm - outer_sensor_mm - spacer_thickness_mm) / 10
-  inner_sensor_depth <- (probe_length_mm - inner_sensor_mm - spacer_thickness_mm) / 10
+  outer_sensor_depth <- probe_length_cm - spacer_thickness_cm -
+    probe$outer_sensor_from_tip_mm / 10
+  inner_sensor_depth <- probe_length_cm - spacer_thickness_cm -
+    probe$inner_sensor_from_tip_mm / 10
 
-  tm <- if (is.list(wood_cfg)) wood_cfg$tree_measurements %||% list() else list()
-  dbh <- as_num(tm$dbh, NA_real_)
-  bark_thickness_dbh <- as_num(tm$bark_thickness_dbh, NA_real_)
-  bark_thickness_probe <- as_num(tm$bark_thickness_probe, NA_real_)
-  sapwood_thickness <- as_num(tm$sapwood_thickness, NA_real_)
+  dbh <- tree$tree$dbh_cm %||% NA_real_
+  bark_thickness_dbh <- tree$tree$bark_at_dbh_cm %||% NA_real_
+  bark_thickness_probe <- tree$tree$bark_at_probe_cm %||% NA_real_
+  sapwood_thickness <- tree$tree$sapwood_thickness_cm %||% NA_real_
 
-  missing <- character()
-  if (is.na(dbh) || dbh <= 0) missing <- c(missing, "DBH")
-  if (is.na(bark_thickness_probe) || bark_thickness_probe < 0) {
-    missing <- c(missing, "bark left at the probe")
-  }
-  if (is.na(sapwood_thickness) || sapwood_thickness <= 0) {
-    missing <- c(missing, "sapwood thickness")
-  }
+  missing <- c("DBH", "bark left at the probe", "sapwood thickness")[
+    is.na(c(dbh, bark_thickness_probe, sapwood_thickness))]
 
   if (length(missing) > 0) {
     return(list(
@@ -89,7 +52,6 @@ probe_tree_geometry <- function(probe_cfg, wood_cfg = NULL) {
       cambium_depth = NA_real_,
       cambium_radius = NA_real_,
       sapwood_boundary = NA_real_,
-      heater_position_cm = heater_position_cm,
       probe_length_cm = probe_length_cm,
       probe_diameter_cm = probe_diameter_cm,
       spacer_thickness_cm = spacer_thickness_cm,
@@ -141,7 +103,6 @@ probe_tree_geometry <- function(probe_cfg, wood_cfg = NULL) {
     cambium_depth = cambium_depth,
     cambium_radius = cambium_radius,
     sapwood_boundary = sapwood_boundary,
-    heater_position_cm = heater_position_cm,
     probe_length_cm = probe_length_cm,
     probe_diameter_cm = probe_diameter_cm,
     spacer_thickness_cm = spacer_thickness_cm,
@@ -196,7 +157,7 @@ plot_probe_side <- function(geom) {
   spacer_cm <- geom$spacer_thickness_cm
   handle_width <- 0.8
   handle_height <- 0.4
-  y_heater <- geom$heater_position_cm
+  y_heater <- 0
   y_down <- y_heater + geom$downstream_dist
   y_up <- y_heater - geom$upstream_dist
   y_lo <- y_up - geom$max_spacing
@@ -702,7 +663,7 @@ probe_assessment_ui <- function(geom, sapwood_area = NULL) {
     return(shiny::div(
       style = "margin-top: 10px;",
       help_text(sprintf(
-        "Enter %s on the Wood and tree page to check sensor placement.",
+        "Enter %s on the Tree page to check sensor placement.",
         paste(geom$missing, collapse = ", ")
       )),
       shiny::p(
@@ -777,18 +738,14 @@ mod_probe_diagram_ui <- function(id) {
 #' Probe-in-tree diagram module server
 #'
 #' @param id Module namespace ID.
-#' @param probe_cfg Reactive returning a probe YAML configuration list or `NULL`.
-#' @param wood_cfg Reactive returning a wood and tree YAML configuration list
-#'   or `NULL`.
+#' @param probe,tree Reactives returning the probe and tree settings, or `NULL`.
 #' @return Reactive returning the geometry list from `probe_tree_geometry()`, or
 #'   `NULL`.
 #' @keywords internal
 #' @noRd
-mod_probe_diagram_server <- function(id, probe_cfg, wood_cfg) {
+mod_probe_diagram_server <- function(id, probe, tree) {
   shiny::moduleServer(id, function(input, output, session) {
-    geom <- shiny::reactive({
-      probe_tree_geometry(probe_cfg(), wood_cfg())
-    })
+    geom <- shiny::reactive(probe_tree_geometry(probe(), tree()))
 
     output$side_plot <- shiny::renderPlot({
       g <- geom()
@@ -808,16 +765,8 @@ mod_probe_diagram_server <- function(id, probe_cfg, wood_cfg) {
 
     # The sapwood area comes from sapfluxr (the same calculation the water use
     # step makes), not from the drawing geometry.
-    sapwood_area <- shiny::reactive({
-      cfg <- wood_cfg()
-      if (is.null(cfg$tree_measurements)) return(NULL)
-      res <- derive_wood_properties(cfg)
-      if (is.null(res) || !is.null(res$error)) return(NULL)
-      res$value$sapwood_area_cm2
-    })
-
     output$assessment <- shiny::renderUI({
-      probe_assessment_ui(geom(), sapwood_area())
+      probe_assessment_ui(geom(), tree()$derived$sapwood_area_cm2)
     })
 
     geom

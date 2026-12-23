@@ -20,14 +20,21 @@ tagged `legacy-app-0.6.0`.
   calculated in the app itself.
 * The reproducible script comes from `sapfluxr::write_script()`, built from
   the analysis history, so it always matches what was run. The download is a
-  zip with the script, the probe, wood and analysis settings files it reads, and
+  zip with the script, the probe, tree and analysis settings files it reads, and
   a README listing the data files.
-* The script shows what you changed. A probe or wood value edited in the app is
-  written as a change to the preset or YAML file you loaded, for example
-  `load_wood_properties("my_tree.yaml", tree_overrides = list(dbh = 48.3))`, and
-  your original file goes in the download. It used to name a new copy, with
-  nothing to say which value was different. Every step also lists the settings
-  it used, including those left at their defaults.
+* The Tree page replaces the wood properties page. It holds everything about
+  one tree, laid out like sapfluxr's new tree file: its size, the wood sample and
+  the probe's installation. The thermal diffusivity can be entered if you know
+  it. sapfluxr checks every value and calculates the rest, and a value that can't
+  be used is explained on the page. The physical constants are now analysis
+  settings, so they are no longer on the page.
+* The script shows what you changed. A probe or tree setting edited in the app is
+  written as a change to the preset or file you loaded, for example
+  `load_tree("tree_1.yaml", overrides = list(dbh_cm = 48.3))`, and your original
+  file goes in the download. It used to name a new copy, with nothing to say
+  which value was different. Settings entered by hand are written in the script
+  in full. Every step also lists the settings it used, including those left at
+  their defaults.
 * Running a step again removes the results of later steps, and each page says
   whether its step has run, is ready, or can't run and why
   (`sapfluxr::pipeline_status()`).
@@ -44,13 +51,10 @@ tagged `legacy-app-0.6.0`.
   as one, through `sapfluxr::read_heat_pulse()`; choosing one part alone gives
   a note saying how to read them all. Uploads are now read under their own
   file names rather than Shiny's `0.bin`, so the data record the real names.
-* The wood YAML downloaded from the Wood and tree page records the tree name
-  (`metadata: tree_id`) and the site location set on the Site page, and
-  loading that file on the Site page fills them in again. Wood entered by
-  hand starts at a representative wood temperature of 20 °C, the value
-  sapfluxr uses when none is given, instead of an empty box. It also starts
-  with the wound sizes sapfluxr assumes when a wood file has none: a 2.0 mm
-  drill bit and 0.3 mm of wound tissue added on each side.
+* The tree file downloaded from the Tree page records the tree's name and the
+  location set on the Site page, and loading that file on the Site page fills
+  them in again. A tree entered by hand starts at a typical wood temperature of
+  20 °C, a 2.0 mm drill bit and 0.3 mm of wound added on each side.
 * The Quality page's rapid-change check (sapfluxr's `flag_quality()`)
   no longer flags the reading after a spike, so a lone spike is one reading
   and is filled at the default gap length.
@@ -64,8 +68,6 @@ tagged `legacy-app-0.6.0`.
   8 mm; the other modelled spacings are in sapfluxrwound.
 * sapfluxr no longer has compiled code, so installing the app from GitHub
   doesn't need Rtools.
-* Probe and wood settings entered in the app are saved with the exported script
-  as `.yaml` files, like the other settings files (they were `.yml`).
 * The exported script's zip holds the analysis settings too
   (`<tree>_settings.yaml`, read by the script's `sapflow(config = )`), so a
   rerun uses the settings of the original analysis even after the package

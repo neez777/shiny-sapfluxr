@@ -1,7 +1,7 @@
 #' Run the sapfluxr app
 #'
 #' Opens the interactive interface to \pkg{sapfluxr}: import heat pulse,
-#' weather and other logger data, configure the probe and wood, run each
+#' weather and other logger data, describe the probe and the tree, run each
 #' processing step, and export the analysis as a reproducible R script.
 #'
 #' @param ... Passed to `shiny::shinyApp()` `options`, for example
@@ -67,7 +67,7 @@ app_ui <- function() {
       shinydashboard::menuItem(
         "Setup", icon = shiny::icon("cog"), startExpanded = TRUE,
         sd("Probe", tabName = "probe", icon = shiny::icon("thermometer-half")),
-        sd("Wood and tree", tabName = "wood", icon = shiny::icon("tree"))
+        sd("Tree", tabName = "tree", icon = shiny::icon("tree"))
       ),
       shinydashboard::menuItem(
         "Processing", icon = shiny::icon("stream"), startExpanded = TRUE,
@@ -121,7 +121,7 @@ app_ui <- function() {
            mod_import_ui("soil_moisture", "soil_moisture")),
       page("trim", "Trim days", mod_trim_ui("trim")),
       page("probe", "Probe", mod_probe_ui("probe")),
-      page("wood", "Wood and tree", mod_wood_ui("wood")),
+      page("tree", "Tree", mod_tree_ui("tree")),
       page("velocity", "Velocity", mod_velocity_ui("velocity")),
       page("quality", "Quality", mod_quality_ui("quality")),
       page("zero_flow", "Zero flow detection", mod_zero_flow_ui("zero_flow")),
@@ -234,8 +234,8 @@ app_server <- function(input, output, session) {
     )
   })
 
-  # The probe page draws the probe in the tree from the wood page's settings,
-  # and the wood page draws it from the probe page's settings.
+  # The probe page draws the probe in the tree from the tree page's settings,
+  # and the tree page draws it from the probe page's settings.
   probe <- mod_probe_server(
     "probe",
     device_probe = shiny::reactive({
@@ -246,21 +246,15 @@ app_server <- function(input, output, session) {
       hp <- heat_pulse()
       if (is.null(hp)) NULL else hp$device_pulse_duration
     }),
-    wood_cfg = shiny::reactive({
-      w <- wood()
-      if (is.null(w)) NULL else w$cfg
-    })
+    tree = shiny::reactive(tree()$settings)
   )
-  wood <- mod_wood_server(
-    "wood", tree_yaml = site$tree_yaml, site = site$site, tree_id = site$tree_id,
-    probe_cfg = shiny::reactive({
-      p <- probe()
-      if (is.null(p)) NULL else p$cfg
-    })
+  tree <- mod_tree_server(
+    "tree", tree_file = site$tree_file, site = site$site, tree_id = site$tree_id,
+    probe = shiny::reactive(probe()$settings)
   )
   # The analysis is built from all of the above; there is no page for it.
   analysis <- analysis_manager(input, output, session, inputs = inputs, site = site$site,
-                               tree_id = site$tree_id, probe = probe, wood = wood,
+                               tree_id = site$tree_id, probe = probe, tree = tree,
                                project = project)
 
   # Processing ----------------------------------------------------------------
@@ -287,7 +281,7 @@ app_server <- function(input, output, session) {
       soil_moisture = !is.null(soil()),
       trim = !is.null(attr(trimmed(), "days")),
       probe = !is.null(probe()),
-      wood = !is.null(wood()),
+      tree = !is.null(tree()),
       vapply(tab_steps(), function(s) s %in% done, logical(1))
     )
     # Logger velocities need no calculating.

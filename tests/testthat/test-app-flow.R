@@ -9,7 +9,7 @@ direct_analysis <- function(site) {
   weather <- sapfluxr::apply_clock_offset(sapfluxr::read_weather(ex("Sample_Meteorological_Data.txt")),
                                           utc_offset = 8, tz = site$tz)
   x <- sapfluxr::sapflow(pulses = pulses, weather = weather, probe = "symmetrical",
-                         wood = ex("Sample_Wood_Config.yml"), site = site, tree_id = "jarrah_1")
+                         tree = ex("Sample_Tree.yaml"), site = site, tree_id = "jarrah_1")
   x <- sapfluxr::calc_velocity(x, methods = c("HRM", "MHR"))
   x <- suppressWarnings(sapfluxr::flag_quality(x))
   x <- sapfluxr::fill_gaps(x)
@@ -43,7 +43,7 @@ test_that("the example analysis runs through every page", {
     expect_identical(attr(weather()$data$datetime, "tzone"), site_used$tz)
 
     session$setInputs(`probe-source` = "preset", `probe-preset` = "symmetrical",
-                      `wood-source` = "tree", `site-tree_id` = "jarrah_1")
+                      `tree-source` = "tree", `site-tree_id` = "jarrah_1")
     # The analysis is built as soon as the data and the probe are there.
     expect_s3_class(project(), "sapflow")
     expect_identical(project()$tree$tree_id, "jarrah_1")
@@ -100,15 +100,16 @@ test_that("the example analysis runs through every page", {
                       `quality-plot_methods` = c("HRM", "MHR"),
                       `export-table` = "daily")
     outputs <- c(
-      "site-yaml_summary", "site-status",
+      "site-tree_summary", "site-status",
       "heat_pulse-summary", "heat_pulse-detected", "heat_pulse-mapping_report",
       "heat_pulse-clock-plot", "heat_pulse-clock-status",
       "weather-summary", "weather-mapping_report", "weather-clock-plot", "weather-clock-status",
       "trim-timeline", "trim-selection_summary", "trim-apply_status",
-      "probe-note", "probe-edited_note", "probe-diagram-side_plot",
+      "probe-note", "probe-settings_note", "probe-diagram-side_plot",
       "probe-diagram-cross_section_plot", "probe-diagram-assessment",
-      "wood-note", "wood-method1_calc", "wood-initial_wound", "wood-derived", "wood-edited_note",
-      "wood-diagram-side_plot", "wood-diagram-cross_section_plot", "wood-diagram-assessment",
+      "tree-note", "tree-sample_values", "tree-k_note", "tree-starting_wound", "tree-derived",
+      "tree-settings_note",
+      "tree-diagram-side_plot", "tree-diagram-cross_section_plot", "tree-diagram-assessment",
       "analysis_banner",
       "velocity-banner", "velocity-velocity_plot", "velocity-summary_table", "velocity-pulse_plot",
       "quality-flags_plot", "quality-flags_table", "quality-position_table",
@@ -219,7 +220,7 @@ test_that("the example analysis runs through every page", {
   zip::unzip(zipfile, exdir = dir)
   script <- file.path(dir, "jarrah_1_analysis.R")
   expect_true(file.exists(script))
-  expect_true(file.exists(file.path(dir, "Sample_Wood_Config.yml")))
+  expect_true(file.exists(file.path(dir, "Sample_Tree.yaml")))
   # The sapfluxr the tests use: its source folder when loaded with load_all().
   sapfluxr_dir <- getNamespaceInfo("sapfluxr", "path")
   # (An installed package also has an R folder, but no .R files in it.)

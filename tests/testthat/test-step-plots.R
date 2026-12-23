@@ -2,9 +2,9 @@
 # pages.
 
 step_plot_project <- function() {
-  wood <- system.file("extdata", "Sample_Wood_Config.yml", package = "sapfluxr")
+  tree <- system.file("extdata", "Sample_Tree.yaml", package = "sapfluxr")
   x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
-                         wood = wood, site = list(tz = "UTC"))
+                         tree = tree, site = list(tz = "UTC"))
   x <- sapfluxr::calc_velocity(x, methods = c("HRM", "MHR"))
   x <- sapfluxr::find_zero_flow(x, approach = "stable", sources = "velocity")
   x <- sapfluxr::correct_spacing(x)

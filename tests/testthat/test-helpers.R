@@ -118,14 +118,14 @@ test_that("flagged dendrometer days are listed once per source and day", {
 test_that("the script uses bare file names for session settings", {
   dir <- normalizePath(tempfile("session_"), winslash = "/", mustWork = FALSE)
   dir.create(dir)
-  wood_path <- file.path(dir, "Sample_Wood_Config.yml")
-  file.copy(example_file_path("Sample_Wood_Config.yml"), wood_path)
-  x <- sapfluxr::sapflow(velocity = example_velocity(), wood = wood_path, tree_id = "t1")
+  tree_path <- file.path(dir, "Sample_Tree.yaml")
+  file.copy(example_file_path("Sample_Tree.yaml"), tree_path)
+  x <- sapfluxr::sapflow(velocity = example_velocity(), tree = tree_path, tree_id = "t1")
   script <- app_script(x, dir)
-  expect_true(any(grepl('wood = "Sample_Wood_Config.yml"', script, fixed = TRUE)))
+  expect_true(any(grepl('tree = "Sample_Tree.yaml"', script, fixed = TRUE)))
   expect_false(any(grepl(dir, script, fixed = TRUE)))
   expect_setequal(basename(script_settings_files(x, dir)),
-                  c("Sample_Wood_Config.yml", "t1_settings.yaml"))
+                  c("Sample_Tree.yaml", "t1_settings.yaml"))
   # The analysis settings are pinned in a file next to the script, and the
   # script checks the version and defaults it runs with.
   expect_true(any(grepl('config = "t1_settings.yaml"', script, fixed = TRUE)))
@@ -136,7 +136,7 @@ test_that("the script uses bare file names for session settings", {
   zipfile <- tempfile(fileext = ".zip")
   write_script_zip(x, zipfile, dir)
   contents <- zip::zip_list(zipfile)$filename
-  expect_setequal(contents, c("t1_analysis.R", "Sample_Wood_Config.yml", "t1_settings.yaml",
+  expect_setequal(contents, c("t1_analysis.R", "Sample_Tree.yaml", "t1_settings.yaml",
                               "README.txt"))
   unzipped <- tempfile("unzipped_")
   zip::unzip(zipfile, exdir = unzipped)

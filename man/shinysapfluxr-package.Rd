@@ -6,7 +6,7 @@
 \alias{shinysapfluxr-package}
 \title{shinysapfluxr: Interactive Interface for Sap Flow Analysis with 'sapfluxr'}
 \description{
-A 'shiny' interface to the 'sapfluxr' package for heat pulse sap flow analysis. Import raw temperature traces or logger-calculated velocities with weather and other logger series, align their clocks, configure the probe and wood, then run each processing step (velocity, quality control, zero-flow detection, spacing and wound correction, calibration, sDMA, sap flux density, radial integration and aggregation). Every number comes from 'sapfluxr', and the analysis can be exported as a reproducible R script built from the analysis history.
+A 'shiny' interface to the 'sapfluxr' package for heat pulse sap flow analysis. Import raw temperature traces or logger-calculated velocities with weather and other logger series, align their clocks, describe the probe and the tree, then run each processing step (velocity, quality control, zero-flow detection, spacing and wound correction, calibration, sDMA, sap flux density, radial integration and aggregation). Every number comes from 'sapfluxr', and the analysis can be exported as a reproducible R script built from the analysis history.
 }
 \seealso{
 Useful links:

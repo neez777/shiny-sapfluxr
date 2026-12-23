@@ -207,10 +207,10 @@ tryCatch({
   set_select("probe-preset", "symmetrical")
   settle(3)
   window_shot("probe")
-  go("wood")
-  set_radio("wood-source", "tree")
+  go("tree")
+  set_radio("tree-source", "tree")
   settle(3)
-  window_shot("wood")
+  window_shot("tree")
 
   # Processing --------------------------------------------------------------
   go("velocity")

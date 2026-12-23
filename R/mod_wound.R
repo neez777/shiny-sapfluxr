@@ -17,10 +17,10 @@ mod_wound_ui <- function(id) {
           ns("diameter_source"),
           label_help(
             "Wound diameter",
-            "From the wood properties uses the drill bit diameter plus the wound addition on each side, growing over time if a final diameter and dates are set (listed below), and going back to the starting size at each reinstallation. A fixed diameter applies one value to the whole record; it starts at the wood properties' initial diameter."
+            "From the tree settings uses the drill bit diameter plus the wound addition on each side, growing over time if a final diameter and dates are set (listed below), and going back to the starting size at each reinstallation. A fixed diameter applies one value to the whole record; it starts at the tree settings' starting width."
           ),
-          choices = c("From the wood properties" = "wood", "A fixed diameter" = "fixed"),
-          selected = "wood"
+          choices = c("From the tree settings" = "tree", "A fixed diameter" = "fixed"),
+          selected = "tree"
         ),
         shiny::conditionalPanel(
           condition = "input.diameter_source == 'fixed'",
@@ -29,7 +29,7 @@ mod_wound_ui <- function(id) {
                               value = NA, min = 0, step = 0.01)
         ),
         shiny::conditionalPanel(
-          condition = "input.diameter_source == 'wood'",
+          condition = "input.diameter_source == 'tree'",
           ns = ns,
           shiny::uiOutput(ns("wound_settings")),
           shiny::tags$h5(label_help(
@@ -150,38 +150,37 @@ mod_wound_server <- function(id, project, status) {
     })
 
     output$wound_settings <- shiny::renderUI({
-      x <- project()
-      wc <- if (!is.null(x) && !is.null(x$tree) && !is.null(x$tree$wood)) {
-        x$tree$wood$wound_correction
+      installation <- project()$tree$settings$installation
+      if (length(installation) == 0) {
+        return(help_text("The tree settings say nothing about the installation."))
+      }
+      item <- function(label, value, unit = NULL) {
+        shiny::tags$li(paste0(label, ": ", if (is.null(value)) "not set" else {
+          paste(c(paste(format(value), collapse = ", "), unit), collapse = " ")
+        }))
+      }
+      # Measured widths are used as they are; nothing else is needed.
+      items <- if (!is.null(installation$wound_diameter_mm)) {
+        list(item("Measured wound diameter", installation$wound_diameter_mm, "mm"))
       } else {
-        NULL
-      }
-      if (is.null(wc) || length(wc) == 0) {
-        return(help_text("No wound settings in the wood properties."))
-      }
-      fmt_val <- function(val, unit = "") {
-        if (is.null(val) || length(val) == 0 || all(is.na(val))) {
-          return("Not set")
-        }
-        txt <- as.character(val[1])
-        if (nzchar(unit)) paste(txt, unit) else txt
-      }
-      shiny::tagList(
-        shiny::tags$strong("Wood properties wound settings"),
-        shiny::tags$ul(
-          shiny::tags$li(paste("Drill bit diameter:", fmt_val(wc$drill_bit_diameter_mm, "mm"))),
-          shiny::tags$li(paste("Wound addition:", fmt_val(wc$wound_addition_mm, "mm"))),
-          shiny::tags$li(paste("Initial date:", fmt_val(wc$initial_date))),
-          shiny::tags$li(paste("Final date:", fmt_val(wc$final_date))),
-          shiny::tags$li(paste("Final diameter:", fmt_val(wc$final_diameter_mm, "mm")))
+        list(
+          item("Drill bit diameter", installation$drill_bit_diameter_mm, "mm"),
+          item("Wound addition on each side", installation$wound_addition_mm, "mm"),
+          item("Installed", installation$installed),
+          item("Removed or last checked", installation$removed),
+          item("Final wound diameter", installation$final_wound_diameter_mm, "mm")
         )
-      )
+      }
+      shiny::tagList(shiny::tags$strong("In the tree settings"), shiny::tags$ul(items))
     })
 
-    # The fixed diameter starts at the wood properties' initial wound diameter.
-    # Updated only when the wood properties change, so a typed value survives
-    # the other steps being run.
-    initial_diameter <- shiny::reactive(wood_wound_diameter(project()))
+    # The fixed diameter starts at the tree settings' starting wound width (cm).
+    # Updated only when that changes, so a typed value survives the other steps
+    # being run.
+    initial_diameter <- shiny::reactive({
+      width <- starting_wound_mm(project()$tree$settings)
+      if (is.null(width)) NULL else width / 10
+    })
     shown_diameter <- shiny::reactiveVal(-1)
     shiny::observe({
       d <- initial_diameter()
@@ -189,21 +188,21 @@ mod_wound_server <- function(id, project, status) {
       shown_diameter(d)
       shiny::updateNumericInput(session, "wound_diameter", value = if (is.null(d)) NA else d)
       shiny::updateRadioButtons(session, "diameter_source",
-                                selected = if (is.null(d)) "fixed" else "wood")
+                                selected = if (is.null(d)) "fixed" else "tree")
     })
 
-    # Reinstallations start at the wood properties' own and follow them when
+    # Reinstallations start at the tree settings' own and follow them when
     # they change; the user adds and removes rows in between.
-    wood_table <- shiny::reactive(wood_reinstalls(project()))
+    tree_table <- shiny::reactive(tree_reinstalls(project()))
     reinstalls <- shiny::reactiveVal(empty_reinstalls())
-    # Running a step changes the analysis but not the wood: only a change to
-    # the wood's own reinstallations replaces the table.
-    last_wood <- shiny::reactiveVal(NULL)
+    # Running a step changes the analysis but not the tree settings: only a
+    # change to their own reinstallations replaces the table.
+    last_table <- shiny::reactiveVal(NULL)
     shiny::observe({
-      wt <- wood_table()
-      if (identical(wt, shiny::isolate(last_wood()))) return()
-      last_wood(wt)
-      reinstalls(wt)
+      own <- tree_table()
+      if (identical(own, shiny::isolate(last_table()))) return()
+      last_table(own)
+      reinstalls(own)
     })
 
     # The date picker opens on the record's first day.
@@ -276,14 +275,14 @@ mod_wound_server <- function(id, project, status) {
 
     # Arguments for correct_wound() and plot_data(x, "wound") from the
     # settings; reinstallations are passed only when they differ from the
-    # wood properties' own.
+    # tree settings' own.
     wound_args <- shiny::reactive({
       fixed <- identical(input$diameter_source, "fixed")
       args <- list(wound_diameter = if (fixed) num_or_null(input$wound_diameter) else NULL)
       tbl <- reinstalls()
-      wood <- wood_table()
-      same <- identical(tbl$datetime, wood$datetime) &&
-        identical(tbl$diameter_mm, wood$diameter_mm)
+      own <- tree_table()
+      same <- identical(tbl$datetime, own$datetime) &&
+        identical(tbl$diameter_mm, own$diameter_mm)
       if (!fixed && !same) {
         args$reinstall_dates <- if (nrow(tbl) > 0L) tbl$datetime else character(0)
         if (any(!is.na(tbl$diameter_mm))) args$reinstall_diameters <- tbl$diameter_mm
@@ -482,24 +481,25 @@ empty_reinstalls <- function() {
   data.frame(datetime = character(0), diameter_mm = numeric(0), stringsAsFactors = FALSE)
 }
 
-#' Reinstallations in the wood properties
+#' Reinstallations in the tree settings
 #'
 #' @param x A `sapflow` object or `NULL`.
 #' @return The reinstallation table (see `empty_reinstalls()`).
 #' @keywords internal
 #' @noRd
-wood_reinstalls <- function(x) {
-  wc <- if (!is.null(x) && !is.null(x$tree$wood)) x$tree$wood$wound_correction else NULL
-  dates <- wc$reinstall_dates
+tree_reinstalls <- function(x) {
+  installation <- x$tree$settings$installation
+  dates <- installation$reinstalled
   if (is.null(dates) || length(dates) == 0L) return(empty_reinstalls())
-  tz <- x$tree$site$tz %||% ""
   when <- if (inherits(dates, "POSIXct")) {
-    format(dates, "%Y-%m-%d %H:%M", tz = tz)
+    format(dates, "%Y-%m-%d %H:%M", tz = x$tree$site$tz %||% "")
   } else {
-    format(as.POSIXct(as.character(dates), tz = tz), "%Y-%m-%d %H:%M")
+    # A date without a time is midnight.
+    text <- sub("T", " ", as.character(dates), fixed = TRUE)
+    substr(ifelse(nchar(text) == 10L, paste(text, "00:00"), text), 1, 16)
   }
-  diam <- wc$reinstall_measured_diameters
-  diam <- if (length(diam) == length(when)) as.numeric(diam) else rep(NA_real_, length(when))
+  # Fewer widths than dates: the later ones weren't measured.
+  diam <- as.numeric(installation$wound_when_removed_mm)[seq_along(when)]
   out <- data.frame(datetime = when, diameter_mm = diam, stringsAsFactors = FALSE)
   out[order(out$datetime), , drop = FALSE]
 }
@@ -517,9 +517,9 @@ wound_growth_ggplot <- function(d, fixed = FALSE) {
   subtitle <- if (fixed) {
     "Fixed wound diameter for the whole record"
   } else if (length(reinstall) > 0L) {
-    "From the wood properties; dashed lines mark reinstallations"
+    "From the tree settings; dashed lines mark reinstallations"
   } else {
-    "From the wood properties"
+    "From the tree settings"
   }
   p <- ggplot2::ggplot(d, ggplot2::aes(x = datetime, y = wound_mm)) +
     ggplot2::geom_line(colour = "#7B3294", linewidth = 0.8) +
@@ -534,24 +534,4 @@ wound_growth_ggplot <- function(d, fixed = FALSE) {
                                  colour = "#4D4D4D")
   }
   p
-}
-
-#' Initial wound diameter from the wood properties
-#'
-#' @param x A `sapflow` object or `NULL`.
-#' @return The fixed wound diameter (cm), else the drill bit diameter plus the
-#'   wound addition on each side (cm), else `NULL`.
-#' @keywords internal
-#' @noRd
-wood_wound_diameter <- function(x) {
-  wc <- if (!is.null(x) && !is.null(x$tree$wood)) x$tree$wood$wound_correction else NULL
-  if (is.null(wc)) return(NULL)
-  if (is.numeric(wc$wound_diameter_cm) && length(wc$wound_diameter_cm) == 1L) {
-    return(wc$wound_diameter_cm)
-  }
-  if (is.numeric(wc$drill_bit_diameter_mm) && length(wc$drill_bit_diameter_mm) == 1L) {
-    addition <- if (is.numeric(wc$wound_addition_mm)) wc$wound_addition_mm[1] else 0.3
-    return((wc$drill_bit_diameter_mm + 2 * addition) / 10)
-  }
-  NULL
 }

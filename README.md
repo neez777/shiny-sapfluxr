@@ -16,7 +16,7 @@ An interactive interface to the [sapfluxr](https://github.com/neez777/sapfluxr) 
 | **Data input** › Heat pulse data | `read_heat_pulse()` for raw temperature traces (ICT text exports and SFM `.bin` files, generic CSV), or `read_velocity()` for velocities calculated by the logger (ICT SFM1, Implexx/Edaphic TOA5, generic CSV); `find_deployments()`, `select_deployment()`; `fix_clock_drift()`, `estimate_clock_offset()`, `apply_clock_offset()` |
 | **Data input** › Weather, Dendrometer, Soil moisture | `read_weather()`, `read_series()`; for dendrometers, `clean_dendro()` and `dendro_jumps()` (Sensor checks) |
 | **Data input** › Trim days | `summarise_data_availability()`, `select_common_days()`, `trim_to_days()` |
-| **Setup** | probe and wood presets or YAML files, editable; `sapflow()` creates the analysis |
+| **Setup** | probe and tree settings from a preset or a file, editable (`load_probe()`, `load_tree()`); `sapflow()` creates the analysis |
 | **Processing** | `calc_velocity()`, `flag_quality()`, `fill_gaps()`, `find_zero_flow()`, `correct_spacing()`, `correct_wound()`, `calibrate_methods()`, `apply_sdma()`, `calc_flux_density()`, `integrate_flux()`, `aggregate_flux()` |
 | **Explore** | interactive velocity plot; click a point to see its pulse trace; publication figures with `plot_figure()` |
 | **Script & export** | `write_script()` as a zip with the settings files; CSV of any table; the analysis object as `.rds` |
@@ -56,4 +56,4 @@ If the installed sapfluxr is older than the app needs, `app.R` loads the sapflux
 
 ## The reproducible script
 
-The script is built from the analysis history recorded by sapfluxr, not written by the app, so it always matches what was run. Uploaded files appear under their original names. Each step shows the settings it used. Probe or wood settings edited in the app are written as changes to the preset or YAML file you loaded, which comes with the script in the download; settings entered by hand are saved as a YAML file of their own.
+The script is built from the analysis history recorded by sapfluxr, not written by the app, so it always matches what was run. Uploaded files appear under their original names. Each step shows the settings it used. Probe or tree settings edited in the app are written as changes to the preset or file you loaded, which comes with the script in the download; settings entered by hand are written in the script in full.

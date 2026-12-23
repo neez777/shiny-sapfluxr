@@ -17,7 +17,7 @@ mod_quality_ui <- function(id) {
         solidHeader = TRUE,
         setting_numeric(
           ns("hard_max"), "Largest believable |Vh| (cm/hr)",
-          "Velocities larger than this in either direction (or than the species limit in the wood properties, if lower) are flagged ERROR.",
+          "Velocities larger than this in either direction are flagged ERROR.",
           min = 0
         ),
         setting_numeric(

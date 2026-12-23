@@ -15,7 +15,7 @@ A \code{shiny.appobj}.
 }
 \description{
 Opens the interactive interface to \pkg{sapfluxr}: import heat pulse,
-weather and other logger data, configure the probe and wood, run each
+weather and other logger data, describe the probe and the tree, run each
 processing step, and export the analysis as a reproducible R script.
 }
 \examples{

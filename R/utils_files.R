@@ -1,11 +1,10 @@
-# Files: uploaded data names, the session folder for YAML settings, and the
+# Files: uploaded data names, the session folder for settings files, and the
 # script export.
 
 #' Folder for files written during this session
 #'
-#' The wood and probe files loaded in the app are copied here, and settings
-#' entered by hand are written here as YAML, so the exported script can read
-#' them from files of the same name.
+#' The tree and probe files loaded in the app are copied here, so the exported
+#' script can read them from files of the same name.
 #'
 #' @param session Shiny session.
 #' @return Path with forward slashes; the folder exists.
@@ -183,7 +182,7 @@ script_settings_name <- function(x) {
 #' @param x A `sapflow` object.
 #' @param dir The session folder.
 #' @return Paths of the files in the session folder named in the script: the
-#'   probe and wood files, the analysis settings and any wound coefficient
+#'   probe and tree files, the analysis settings and any wound coefficient
 #'   file. Uploaded data files are in folders of their own.
 #' @keywords internal
 #' @noRd

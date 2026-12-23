@@ -147,10 +147,10 @@ mod_velocity_ui <- function(id) {
             ns("k"),
             label_help("Thermal diffusivity k (cm\u00b2/s)", paste(
               "How quickly heat spreads through the wet sapwood; every heat velocity",
-              "is proportional to it. It starts at the value from the wood",
-              "properties (measured, else the default for the wood type). Change it",
-              "to override that for this run: only a changed value is written into",
-              "the script."
+              "is proportional to it. It starts at the value from the tree",
+              "settings: the one given there, else the one calculated from the",
+              "wood sample, else the default. Change it to override that for this",
+              "run: only a changed value is written into the script."
             )),
             value = NA,
             step = 0.0001
@@ -370,7 +370,7 @@ mod_velocity_server <- function(id, project, status) {
       }
       help_text(
         sprintf("The file holds %s velocities.", present),
-        "To use a different thermal diffusivity, such as the one measured from the wood,",
+        "To use a different thermal diffusivity, such as the one in the tree settings,",
         sprintf("recalculate %s from the temperature ratios the logger recorded.",
                 paste(m, collapse = " and ")),
         "Other methods need raw temperature traces.",
@@ -398,7 +398,7 @@ mod_velocity_server <- function(id, project, status) {
         if (!is.null(d$device_k)) sprintf("The logger used %s cm\u00b2/s.", format_k(d$device_k))
       )
       if (length(parts) == 0) {
-        parts <- "Enter k, or set the wood properties on the Wood and tree page."
+        parts <- "Enter k, or fill in the Tree page."
       }
       help_text(paste(parts, collapse = " "))
     })
@@ -476,7 +476,7 @@ mod_velocity_server <- function(id, project, status) {
     shiny::observeEvent(input$run, {
       d <- shiny::isolate(defaults())
       # Values left at the settings are not passed, so the script reads them
-      # from the wood, probe and analysis settings rather than repeating them.
+      # from the tree, probe and analysis settings rather than repeating them.
       k <- setting_arg(num_or_null(input$k), d$k)
       spacing <- setting_arg(num_or_null(input$probe_spacing), d$spacing)
 
@@ -853,9 +853,9 @@ pulse_line_shapes <- function(time) {
 
 #' Thermal diffusivity and probe spacing an analysis would use
 #'
-#' Mirrors the defaults of `sapfluxr::calc_velocity()`: k from the wood
-#' properties (measured, else the default for the wood type); the spacing the
-#' logger used for imported velocities, else the probe's.
+#' Mirrors the defaults of `sapfluxr::calc_velocity()`: k from the tree
+#' settings; the spacing the logger used for imported velocities, else the
+#' probe's.
 #'
 #' @param x A `sapflow` object or `NULL`.
 #' @return List with `k`, `k_source`, `spacing`, `spacing_source` and
@@ -867,19 +867,19 @@ velocity_defaults <- function(x) {
   number <- function(v) {
     if (is.numeric(v) && length(v) == 1 && is.finite(v) && v > 0) as.numeric(v) else NULL
   }
-  wood <- x$tree$wood
+  derived <- x$tree$settings$derived
+  probe <- x$tree$probe
   device <- x$tree$device %||% list()
   logger <- identical(x$capabilities$input_type, "velocity")
 
-  k_measured <- if (!is.null(wood)) number(wood$derived_properties$thermal_diffusivity_actual_cm2_s)
-  k_default <- if (!is.null(wood)) number(wood$wood_constants$thermal_diffusivity_default_cm2_s)
-  probe_x <- if (!is.null(x$tree$probe)) number(x$tree$probe$required_parameters$x)
+  probe_x <- if (!is.null(probe)) {
+    (probe$upstream_distance_mm + probe$downstream_distance_mm) / 20
+  }
   device_x <- if (logger) number(device$probe_spacing)
 
   list(
-    k = k_measured %||% k_default,
-    k_source = if (!is.null(k_measured)) "Measured, from the wood properties"
-               else if (!is.null(k_default)) "Default for the wood type",
+    k = derived$thermal_diffusivity_cm2_s,
+    k_source = diffusivity_source_text(derived),
     spacing = device_x %||% probe_x,
     spacing_source = if (!is.null(device_x)) "The spacing the logger used"
                      else if (!is.null(probe_x)) "From the probe settings",

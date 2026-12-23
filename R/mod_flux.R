@@ -18,12 +18,12 @@ mod_flux_ui <- function(id) {
           ns("temperature"),
           label_help(
             "Wood temperature for Z",
-            "Z converts heat velocity to sap flux density and depends a little on wood temperature (Becker and Edwards 1999). Pre-pulse evaluates it for each pulse from the wood temperature measured before the pulse; fixed evaluates it at the temperature you give; constant uses the factor already in the wood properties. Velocities imported without a pre-pulse temperature start at constant."
+            "Z converts heat velocity to sap flux density and depends a little on wood temperature (Becker and Edwards 1999). Pre-pulse evaluates it for each pulse from the wood temperature measured before the pulse; fixed evaluates it at the temperature you give; constant uses the factor calculated from the wood sample. Velocities imported without a pre-pulse temperature start at constant."
           ),
           choices = c(
             "Each pulse's pre-pulse temperature" = "dynamic",
             "Fixed wood temperature" = "static",
-            "Constant (from the wood properties)" = "constant"
+            "Constant (from the wood sample)" = "constant"
           ),
           selected = "dynamic"
         ),
@@ -84,21 +84,21 @@ mod_flux_ui <- function(id) {
         ),
         shiny::tags$h5(label_help(
           "Tree dimensions",
-          "The boxes start at the tree measurements in the wood properties. Change one to override it for this run: only changed values are written into the script. A box left empty has no measurement and must be filled in."
+          "The boxes start at the sizes in the tree settings. Change one to override it for this run: only changed values are written into the script. A box left empty has no measurement and must be filled in."
         )),
-        shiny::numericInput(ns("dbh"), "DBH (cm)", value = NA, min = 0),
+        shiny::numericInput(ns("dbh_cm"), "DBH (cm)", value = NA, min = 0),
         shiny::numericInput(
-          ns("bark_thickness_dbh"),
+          ns("bark_at_dbh_cm"),
           label_help("Bark thickness at DBH (cm)", "Full, unshaved bark where the DBH was measured."),
           value = NA, min = 0
         ),
         shiny::numericInput(
-          ns("bark_thickness_probe"),
+          ns("bark_at_probe_cm"),
           label_help("Bark thickness at probe (cm)", "Bark left at the probe site after shaving; no more than the bark at DBH."),
           value = NA, min = 0
         ),
         shiny::numericInput(
-          ns("sapwood_thickness"),
+          ns("sapwood_thickness_cm"),
           label_help("Sapwood thickness (cm)", "From the cambium (inner bark) to the sapwood-heartwood boundary; bark not included."),
           value = NA, min = 0
         ),
@@ -229,7 +229,7 @@ mod_flux_server <- function(id, project, status) {
       )
     })
 
-    # Tree dimensions start at the wood properties' tree measurements.
+    # Tree dimensions start at the tree settings' own.
     # Updated only when the measurements change, so typed values survive the
     # other steps being run.
     measured <- shiny::reactive(tree_dimensions(project()))
@@ -460,20 +460,16 @@ mod_flux_server <- function(id, project, status) {
   })
 }
 
-#' Tree dimensions from the wood properties
+#' Tree dimensions from the tree settings
 #'
 #' @param x A `sapflow` object or `NULL`.
-#' @return Named list (`dbh`, `bark_thickness_dbh`, `bark_thickness_probe`,
-#'   `sapwood_thickness`, cm); entries without a measurement are `NULL`.
+#' @return Named list (`dbh_cm`, `bark_at_dbh_cm`, `bark_at_probe_cm`,
+#'   `sapwood_thickness_cm`); entries without a measurement are `NULL`.
 #' @keywords internal
 #' @noRd
 tree_dimensions <- function(x) {
-  ids <- c("dbh", "bark_thickness_dbh", "bark_thickness_probe", "sapwood_thickness")
-  tm <- if (!is.null(x) && !is.null(x$tree$wood)) x$tree$wood$tree_measurements else NULL
-  lapply(stats::setNames(ids, ids), function(id) {
-    value <- if (is.list(tm)) tm[[id]] else NULL
-    if (is.numeric(value) && length(value) == 1L && is.finite(value)) value else NULL
-  })
+  ids <- c("dbh_cm", "bark_at_dbh_cm", "bark_at_probe_cm", "sapwood_thickness_cm")
+  lapply(stats::setNames(ids, ids), function(id) x$tree$settings$tree[[id]])
 }
 
 #' Flux table a water use plot level is drawn from

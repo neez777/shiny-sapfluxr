@@ -2,8 +2,8 @@
 #'
 #' The site location gives the analysis time zone: the local standard time of
 #' the site (no daylight saving), used for every data source. An optional
-#' tree/wood YAML fills in the location and the Wood and tree page. The tree
-#' name is used in the analysis, its file names and the exported script.
+#' tree file fills in the name, the location and the Tree page. The tree name
+#' is used in the analysis, its file names and the exported script.
 #'
 #' @param id Module id.
 #' @return UI.
@@ -19,15 +19,15 @@ mod_site_ui <- function(id) {
         status = "primary", solidHeader = TRUE,
         shiny::textInput(ns("tree_id"), "Tree name", value = "tree"),
         help_text("The name is used for the analysis, its files and the script."),
-        shiny::tags$label("Tree configuration file (optional)"),
-        help_text("A tree/wood YAML fills in the site location here and the tree",
-                  "measurements on the Wood and tree page. Or skip this and set the location below."),
-        shiny::fileInput(ns("yaml_file"), NULL, accept = c(".yml", ".yaml"),
-                         placeholder = "No YAML selected"),
+        shiny::tags$label("Tree file (optional)"),
+        help_text("A tree file (YAML) fills in the name and location here and the settings",
+                  "on the Tree page. Or skip this and set the location below."),
+        shiny::fileInput(ns("tree_file"), NULL, accept = c(".yml", ".yaml"),
+                         placeholder = "No file selected"),
         shiny::div(class = "demo-only", style = "margin-bottom: 10px;",
                    shiny::actionButton(ns("load_example"), "Load the example tree",
                                        icon = shiny::icon("flask"), class = "btn-info btn-sm")),
-        shiny::uiOutput(ns("yaml_summary"))
+        shiny::uiOutput(ns("tree_summary"))
       ),
       shinydashboard::box(
         width = NULL, title = "Site location", status = "primary", solidHeader = TRUE,
@@ -60,15 +60,15 @@ mod_site_ui <- function(id) {
 #' @param id Module id.
 #' @param demo Reactive: demo mode on.
 #' @return List of reactives: `site` (`NULL` or list with `latitude`,
-#'   `longitude`, `timezone` and `tz`, the analysis zone) and `tree_yaml`
-#'   (`NULL` or list with `path`, `name` and `file`, the name recorded in the
-#'   script) and `tree_id` (the tree name).
+#'   `longitude`, `timezone` and `tz`, the analysis zone), `tree_file` (`NULL` or
+#'   list with `path`, the copy in the session folder, `name` and `settings`)
+#'   and `tree_id` (the tree name).
 #' @keywords internal
 #' @noRd
 mod_site_server <- function(id, demo = shiny::reactive(FALSE)) {
   shiny::moduleServer(id, function(input, output, session) {
     site <- shiny::reactiveVal(NULL)
-    tree_yaml <- shiny::reactiveVal(NULL)
+    tree_file <- shiny::reactiveVal(NULL)
 
     output$map <- leaflet::renderLeaflet({
       leaflet::setView(leaflet::addTiles(leaflet::leaflet()), lng = 133, lat = -25, zoom = 4)
@@ -116,52 +116,50 @@ mod_site_server <- function(id, demo = shiny::reactive(FALSE)) {
 
     shiny::observeEvent(input$apply, commit(input$latitude, input$longitude, input$timezone))
 
-    load_yaml <- function(path, name, file) {
-      result <- capture_conditions(function() sapfluxr::load_wood_properties(path))
+    use_tree_file <- function(path, name) {
+      path <- keep_settings_file(path, name)
+      result <- capture_conditions(function() sapfluxr::load_tree(path))
       if (!report_conditions(result)) return(invisible(NULL))
-      wood <- result$value
-      tree_yaml(list(path = path, name = name, file = file, wood = wood))
-      # A YAML downloaded from the Wood and tree page records the tree name.
-      saved_id <- tryCatch(yaml::read_yaml(path)$metadata$tree_id, error = function(e) NULL)
-      if (is.character(saved_id) && length(saved_id) == 1L && nzchar(saved_id)) {
-        shiny::updateTextInput(session, "tree_id", value = saved_id)
+      settings <- result$value
+      tree_file(list(path = path, name = name, settings = settings))
+      if (!is.null(settings$tree$id)) {
+        shiny::updateTextInput(session, "tree_id", value = settings$tree$id)
       }
-      loc <- wood$site_location
-      if (is.list(loc) && !is.null(loc$latitude) && !is.null(loc$longitude)) {
-        zone <- loc$timezone
-        if (is.null(zone) || !nzchar(zone)) zone <- lookup_zone(loc$latitude, loc$longitude)
+      loc <- settings$site
+      if (!is.null(loc$latitude) && !is.null(loc$longitude)) {
+        zone <- loc$timezone %||% lookup_zone(loc$latitude, loc$longitude)
         shiny::updateNumericInput(session, "latitude", value = loc$latitude)
         shiny::updateNumericInput(session, "longitude", value = loc$longitude)
         if (!is.null(zone)) shiny::updateSelectizeInput(session, "timezone", selected = zone)
         commit(loc$latitude, loc$longitude, zone)
       } else {
-        notify("That YAML has no site location. Set the location below.", "warning")
+        notify("That tree file has no site location. Set the location below.", "warning")
       }
     }
 
-    shiny::observeEvent(input$yaml_file, {
-      load_yaml(input$yaml_file$datapath, input$yaml_file$name, input$yaml_file$name)
+    shiny::observeEvent(input$tree_file, {
+      use_tree_file(input$tree_file$datapath, input$tree_file$name)
     })
     shiny::observeEvent(input$load_example, {
-      load_yaml(example_file_path("Sample_Wood_Config.yml"), "Sample_Wood_Config.yml",
-                example_file_call("Sample_Wood_Config.yml"))
+      use_tree_file(example_file_path("Sample_Tree.yaml"), "Sample_Tree.yaml")
     })
 
-    output$yaml_summary <- shiny::renderUI({
-      cfg <- tree_yaml()
-      shiny::req(cfg)
-      tm <- cfg$wood$tree_measurements
-      val <- function(v) if (is.null(v) || is.na(v)) "not set" else format(v)
+    output$tree_summary <- shiny::renderUI({
+      file <- tree_file()
+      shiny::req(file)
+      size <- file$settings$tree
+      val <- function(v) if (is.null(v)) "not set" else paste(format(v), "cm")
       shiny::div(
         class = "derived-info",
-        shiny::icon("check-circle"), shiny::strong(" ", cfg$name),
+        shiny::icon("check-circle"), shiny::strong(" ", file$name),
         shiny::tags$ul(
-          shiny::tags$li("Configuration: ", cfg$wood$config_name),
-          shiny::tags$li(sprintf("DBH %s cm, sapwood %s cm, bark %s cm (%s cm at the probe)",
-                                 val(tm$dbh), val(tm$sapwood_thickness),
-                                 val(tm$bark_thickness_dbh), val(tm$bark_thickness_probe)))
+          if (!is.null(file$settings$description)) shiny::tags$li(file$settings$description),
+          if (!is.null(size$species)) shiny::tags$li(shiny::tags$em(size$species)),
+          shiny::tags$li(sprintf("DBH %s, sapwood %s, bark %s (%s at the probe)",
+                                 val(size$dbh_cm), val(size$sapwood_thickness_cm),
+                                 val(size$bark_at_dbh_cm), val(size$bark_at_probe_cm)))
         ),
-        "Its wood and tree settings are used on the Wood and tree page."
+        "Its settings are used on the Tree page."
       )
     })
 
@@ -185,7 +183,7 @@ mod_site_server <- function(id, demo = shiny::reactive(FALSE)) {
 
     tree_id <- shiny::reactive(text_or_null(input$tree_id) %||% "tree")
 
-    list(site = site, tree_yaml = tree_yaml, tree_id = tree_id)
+    list(site = site, tree_file = tree_file, tree_id = tree_id)
   })
 }
 

@@ -15,7 +15,7 @@ test_that("logger velocities run through the pages that apply", {
     expect_identical(as.character(attr(hp$data, "sapfluxr_call")[[1]]), "apply_clock_offset")
 
     session$setInputs(`probe-source` = "preset", `probe-preset` = "symmetrical",
-                      `wood-source` = "tree", `site-tree_id` = "sfm1")
+                      `tree-source` = "tree", `site-tree_id` = "sfm1")
     x <- project()
     expect_identical(x$capabilities$input_type, "velocity")
 
@@ -62,13 +62,13 @@ test_that("logger velocities need no calculating, and k comes from the settings"
     expect_identical(output$`velocity-input_kind`, "velocity")
 
     d <- velocity_defaults(x)
-    expect_equal(d$k, x$tree$wood$derived_properties$thermal_diffusivity_actual_cm2_s)
-    expect_match(d$k_source, "Measured")
+    expect_equal(d$k, x$tree$settings$derived$thermal_diffusivity_cm2_s)
+    expect_identical(d$k_source, "Calculated from the wood sample")
     expect_true(is.numeric(d$device_k))
     expect_equal(d$spacing, x$tree$device$probe_spacing)
     expect_match(output$`velocity-banner`$html, "nothing", fixed = TRUE)
 
-    # Recalculating with the k shown (the wood's) leaves k out of the call.
+    # Recalculating with the k shown (the tree's) leaves k out of the call.
     session$setInputs(`velocity-recalc` = TRUE, `velocity-k` = d$k,
                       `velocity-probe_spacing` = d$spacing, `velocity-run` = 1)
     expect_true("calc_velocity" %in% sapfluxr::steps(project())$step)
@@ -90,7 +90,7 @@ test_that("a settings input is passed only when it differs from the setting", {
 test_that("the velocity page starts at the settings and follows the chosen pulse", {
   skip_on_cran()
   hp <- sapfluxr::example_heat_pulse
-  x <- sapfluxr::sapflow(pulses = hp, probe = "symmetrical", wood = "eucalyptus",
+  x <- sapfluxr::sapflow(pulses = hp, probe = "symmetrical", tree = "generic",
                          site = list(tz = "UTC"))
   project <- shiny::reactiveVal(x)
   shiny::testServer(mod_velocity_server, args = list(
@@ -212,8 +212,10 @@ test_that("the velocity page starts at the settings and follows the chosen pulse
 
 test_that("the velocity page compares every variant of a method", {
   skip_on_cran()
+  # Flow in the example is too slow for a Tmax velocity at the usual k.
+  tree <- sapfluxr::load_tree("generic", list(thermal_diffusivity_cm2_s = 0.0014))
   x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
-                         wood = "eucalyptus", site = list(tz = "UTC"))
+                         tree = tree, site = list(tz = "UTC"))
   project <- shiny::reactiveVal(x)
   shiny::testServer(mod_velocity_server, args = list(
     project = project, status = shiny::reactive(sapfluxr::pipeline_status(project()))

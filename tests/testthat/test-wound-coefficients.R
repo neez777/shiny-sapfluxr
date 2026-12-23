@@ -16,10 +16,10 @@ analysis_at <- function(spacing_mm) {
   vh <- data.frame(datetime = as.POSIXct("2024-10-03", tz = "UTC") + 0:3 * 1800,
                    pulse_id = 1:4, method = "HRM", sensor_position = "outer",
                    vh_raw_cm_hr = c(0.5, 2, 6, 10))
-  probe <- sapfluxr::load_probe_config(custom_params = list(
-    upstream_distance = spacing_mm, downstream_distance = spacing_mm
+  probe <- sapfluxr::load_probe(overrides = list(
+    upstream_distance_mm = spacing_mm, downstream_distance_mm = spacing_mm
   ))
-  sapfluxr::sapflow(velocity = vh, probe = probe, wood = "eucalyptus", tree_id = "t1",
+  sapfluxr::sapflow(velocity = vh, probe = probe, tree = "generic", tree_id = "t1",
                     site = list(tz = "UTC"))
 }
 
@@ -27,7 +27,7 @@ html <- function(ui) paste(as.character(ui), collapse = " ")
 
 test_that("the probe page says when the probe has no wound coefficients", {
   probe <- function(up, down = up, needle = 1.3) {
-    list(upstream_distance = up, downstream_distance = down, needle_diameter = needle)
+    list(upstream_distance_mm = up, downstream_distance_mm = down, needle_diameter_mm = needle)
   }
   expect_null(probe_wound_note(probe(5)))
   expect_null(probe_wound_note(probe(8, needle = 1.8)))
@@ -35,16 +35,15 @@ test_that("the probe page says when the probe has no wound coefficients", {
   expect_match(html(probe_wound_note(probe(7))), "sapfluxrwound::wound_coefficients(spacing = 7",
                fixed = TRUE)
   expect_match(html(probe_wound_note(probe(5, needle = 2))), "these are 2 mm")
-  # Unequal or missing distances have nothing to say.
+  # Unequal distances, or no usable probe, have nothing to say.
   expect_null(probe_wound_note(probe(5, 10)))
-  expect_null(probe_wound_note(list(upstream_distance = NA)))
   expect_null(probe_wound_note(NULL))
 
   shiny::testServer(mod_probe_server, {
     session$setInputs(source = "preset", preset = "symmetrical")
-    do.call(session$setInputs, settings_form_values(base_cfg(), probe_fields()))
+    do.call(session$setInputs, settings_form_values(base_settings(), probe_fields()))
     expect_no_match(html(output$wound_note), "wound-coverage-note")
-    session$setInputs(upstream_distance = 7, downstream_distance = 7)
+    session$setInputs(upstream_distance_mm = 7, downstream_distance_mm = 7)
     expect_match(html(output$wound_note), "no wound coefficients for 7 mm")
   })
 })

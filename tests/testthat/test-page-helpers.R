@@ -59,7 +59,7 @@ test_that("nights with too few readings are shown and explained", {
 test_that("the spacing offset preview matches the correction", {
   skip_on_cran()
   x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
-                         wood = "eucalyptus", site = list(tz = "UTC"))
+                         tree = "generic", site = list(tz = "UTC"))
   x <- sapfluxr::calc_velocity(x, methods = "HRM")
   days <- sort(unique(as.Date(x$velocity$datetime, tz = "UTC")))
   x <- sapfluxr::find_zero_flow(x, approach = "manual", dates = days[c(2, 5)])
@@ -88,7 +88,7 @@ test_that("the spacing offset preview matches the correction", {
 test_that("the segment inputs match the package's segments and give short arguments", {
   skip_on_cran()
   x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
-                         wood = "eucalyptus", site = list(tz = "UTC"))
+                         tree = "generic", site = list(tz = "UTC"))
   x <- sapfluxr::calc_velocity(x, methods = "HRM")
   days <- sort(unique(as.Date(x$velocity$datetime, tz = "UTC")))
   # A break before the record makes no segment.
@@ -136,9 +136,9 @@ test_that("the segment inputs match the package's segments and give short argume
 
 test_that("the gradient offsets table has one row per anchor and sensor", {
   skip_on_cran()
-  wood <- system.file("extdata", "Sample_Wood_Config.yml", package = "sapfluxr")
+  tree <- system.file("extdata", "Sample_Tree.yaml", package = "sapfluxr")
   x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
-                         wood = wood, site = list(tz = "UTC"))
+                         tree = tree, site = list(tz = "UTC"))
   x <- sapfluxr::calc_velocity(x, methods = "HRM")
   x <- sapfluxr::find_zero_flow(x, approach = "stable", sources = "velocity")
   y <- sapfluxr::correct_spacing(x, model = "gradient")
@@ -158,15 +158,19 @@ test_that("the gradient offsets table has one row per anchor and sensor", {
   expect_equal(tbl$`b (cm/hr)`[1], round(h$spacing_b[near], 4))
 })
 
-test_that("wood reinstallations become the table the wound page edits", {
-  expect_identical(nrow(wood_reinstalls(NULL)), 0L)
-  x <- list(tree = list(site = list(tz = "UTC"),
-                        wood = list(wound_correction = list(
-                          reinstall_dates = c("2024-10-04 09:00", "2024-10-02 12:00"),
-                          reinstall_measured_diameters = c(3.1, NA)))))
-  tbl <- wood_reinstalls(x)
-  expect_identical(tbl$datetime, c("2024-10-02 12:00", "2024-10-04 09:00"))
+test_that("the tree's reinstallations become the table the wound page edits", {
+  expect_identical(nrow(tree_reinstalls(NULL)), 0L)
+  with_tree <- function(...) {
+    list(tree = list(site = list(tz = "UTC"),
+                     settings = sapfluxr::load_tree(list(installation = list(...)))))
+  }
+  tbl <- tree_reinstalls(with_tree(reinstalled = c("2024-10-04 09:00", "2024-10-02"),
+                                   wound_when_removed_mm = 3.1))
+  expect_identical(tbl$datetime, c("2024-10-02 00:00", "2024-10-04 09:00"))
+  # The second wasn't measured.
   expect_equal(tbl$diameter_mm, c(NA, 3.1))
+  tbl <- tree_reinstalls(with_tree(reinstalled = as.POSIXct("2024-10-04 09:30", tz = "UTC")))
+  expect_identical(tbl$datetime, "2024-10-04 09:30")
 })
 
 test_that("calibration diagnostics fit either side of a chosen threshold", {

@@ -68,9 +68,10 @@ not change with daylight saving, so sapfluxr works in the site's *standard*
 time all year round. Without a location, data keep the time labels they were
 read with and the clock checks are unavailable.
 
-A tree configuration file (YAML) can fill in the location here and the tree
-measurements on the **Wood and tree** page in one go. In demo mode, **Load the
-example tree** does this.
+A tree file (YAML) can fill in the tree's name and location here and the
+settings on the **Tree** page in one go. In demo mode, **Load the example tree**
+does this. To make a file for your own tree, fill in the Tree page and download
+it.
 
 ```{r}
 shot("site")
@@ -128,15 +129,27 @@ in the sapwood.
 shot("probe")
 ```
 
-### Wood and tree
+### Tree
 
-The wood's thermal and density properties convert heat velocity to sap
-velocity, and the stem dimensions (diameter, bark, sapwood depth) set the
-sapwood area for whole-tree water use. They can come from the tree YAML on the
-Site page, a preset, a file of your own, or be typed in.
+The tree's settings can come from the tree file on the Site page, sapfluxr's
+typical tree, another tree file, or be typed in. They are in three parts:
+
+- **Size.** The diameter, bark and sapwood depth set the sapwood area for
+  whole-tree water use.
+- **Wood.** The wood sample's weights and volume, or its two densities, give the
+  factor that converts heat velocity to sap flux density, and the thermal
+  diffusivity every velocity depends on. If you know the diffusivity, enter it
+  and it is used instead.
+- **Installation.** The drill bit and the dates set the width of the wound for
+  the wound correction.
+
+**Calculated values** shows what sapfluxr works out from them. A value that
+can't be right is reported under the settings straight away. **Download tree
+file** saves the settings, with the tree's name and location, to load again next
+time.
 
 ```{r}
-shot("wood")
+shot("tree")
 ```
 
 ## Processing
@@ -305,7 +318,7 @@ shot("sdma")
 Two steps, in order:
 
 1. **Sap flux density.** Converts heat velocity to sap flux density using the
-   wood properties. The conversion depends slightly on wood temperature, which
+   wood sample. The conversion depends slightly on wood temperature, which
    can be held constant, fixed or taken from each pulse.
 2. **Whole-tree flow.** Multiplies flux density by the sapwood area each
    sensor represents. Each sensor measures the wood within about 0.5 cm of it,
@@ -340,7 +353,7 @@ shot("explore")
 Downloads the results tables, the full analysis object, and a script with its
 settings files. The script is written from the analysis history, so it always
 matches what was run, and each step shows the settings it used. A probe or
-wood value you edited appears as a change to the preset or file you loaded.
+tree setting you edited appears as a change to the preset or file you loaded.
 Running it in R repeats the analysis from your data files.
 
 The script can also redraw your plots. Under each plot, next to **Data

@@ -8,21 +8,20 @@ test_that("one element of a vector setting can be read", {
   expect_null(analysis_setting(NULL, "no.such.setting"))
 })
 
-test_that("the wound and tree boxes start at the wood properties", {
-  expect_null(wood_wound_diameter(NULL))
-  x <- list(tree = list(wood = list(wound_correction = list(drill_bit_diameter_mm = 2,
-                                                            wound_addition_mm = 0.3))))
-  expect_equal(wood_wound_diameter(x), 0.26)
-  x$tree$wood$wound_correction$wound_diameter_cm <- 0.3
-  expect_equal(wood_wound_diameter(x), 0.3)
+test_that("the wound and size boxes start at the tree settings", {
+  expect_null(starting_wound_mm(NULL))
+  tree <- sapfluxr::load_tree("generic", list(dbh_cm = 40, sapwood_thickness_cm = 2.5))
+  expect_equal(starting_wound_mm(tree), 2.6)
+  # The usual wound addition when there is none, and a measured width as it is.
+  tree$installation$wound_addition_mm <- NULL
+  expect_equal(starting_wound_mm(tree), 2.6)
+  tree$installation$wound_diameter_mm <- 3
+  expect_equal(starting_wound_mm(tree), 3)
 
-  x$tree$wood$tree_measurements <- list(dbh = 40, bark_thickness_dbh = NULL,
-                                        sapwood_thickness = 2.5)
-  dims <- tree_dimensions(x)
-  expect_named(dims, c("dbh", "bark_thickness_dbh", "bark_thickness_probe", "sapwood_thickness"))
-  expect_equal(dims$dbh, 40)
-  expect_null(dims$bark_thickness_dbh)
-  expect_equal(dims$sapwood_thickness, 2.5)
+  dims <- tree_dimensions(list(tree = list(settings = tree)))
+  expect_identical(dims, list(dbh_cm = 40, bark_at_dbh_cm = NULL, bark_at_probe_cm = NULL,
+                              sapwood_thickness_cm = 2.5))
+  expect_true(all(vapply(tree_dimensions(NULL), is.null, logical(1))))
 })
 
 test_that("the zero-flow sources ticked are the ones with data", {
@@ -44,7 +43,7 @@ test_that("the zero-flow sources ticked are the ones with data", {
 test_that("zero-flow candidates are found, chosen and recorded", {
   skip_on_cran()
   x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse, probe = "symmetrical",
-                         wood = "eucalyptus", site = list(tz = "UTC"))
+                         tree = "generic", site = list(tz = "UTC"))
   x <- sapfluxr::calc_velocity(x, methods = "HRM")
   project <- shiny::reactiveVal(x)
   shiny::testServer(mod_zero_flow_server, args = list(
@@ -209,7 +208,7 @@ test_that("other sources are drawn on right-hand axes with their zeros aligned",
 
   x <- sapfluxr::sapflow(pulses = sapfluxr::example_heat_pulse,
                          weather = sapfluxr::example_weather, probe = "symmetrical",
-                         wood = "eucalyptus", site = list(tz = "UTC"))
+                         tree = "generic", site = list(tz = "UTC"))
   dendro <- data.frame(datetime = x$weather$datetime, series = "d1", variable = "dendrometer",
                        value = 2000 + sin(seq_along(x$weather$datetime) / 20), unit = "um")
   x$series <- dendro
@@ -248,20 +247,22 @@ test_that("the probe page starts at the logger file's heat pulse duration", {
   duration <- shiny::reactiveVal(3.35)
   shiny::testServer(mod_probe_server, args = list(device_pulse_duration = duration), {
     session$setInputs(source = "preset", preset = "symmetrical")
-    cfg <- base_cfg()
-    expect_equal(cfg$probe$heat_pulse_duration, 3.35)
+    expect_equal(base_settings()$heat_pulse_duration_s, 3.35)
     # The form shows it, and leaving it there is not an edit, so the preset
     # is passed by name and sapflow() takes the duration from the file.
-    vals <- settings_form_values(cfg, probe_fields())
-    do.call(session$setInputs, vals)
-    expect_false(isTRUE(current()$edited))
-    expect_identical(current()$preset, "symmetrical")
+    do.call(session$setInputs, settings_form_values(base_settings(), probe_fields()))
+    expect_false(current()$edited)
+    expect_identical(settings_arg(current()), "symmetrical")
+    # An edit keeps it too.
+    session$setInputs(needle_diameter_mm = 1.5)
+    expect_equal(settings_arg(current())$heat_pulse_duration_s, 3.35)
+    expect_equal(settings_arg(current())$needle_diameter_mm, 1.5)
     expect_match(paste(as.character(output$note$html), collapse = " "), "3.35 s, from the logger file")
 
     # Without a duration from the file, the preset's own value stays.
     duration(NULL)
     session$flushReact()
-    expect_equal(base_cfg()$probe$heat_pulse_duration, 2)
+    expect_equal(base_settings()$heat_pulse_duration_s, 2)
   })
 })
 
