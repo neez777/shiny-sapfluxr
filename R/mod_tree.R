@@ -50,7 +50,7 @@ tree_field_help <- function() {
     wound_addition_mm = "Wood killed beyond the drilled hole. The wound starts at the drill bit's width plus twice this.",
     installed = "The date the probe went in, when the wound starts to grow. A time can follow the date.",
     removed = "The date the final wound diameter was measured.",
-    final_wound_diameter_mm = "The wound's width when the probe came out or was last checked. The wound grows evenly to it from its starting width."
+    final_wound_diameter_mm = "The wound's width when the probe came out or was last checked. The wound grows evenly to it from its starting width, so it needs both dates."
   )
 }
 

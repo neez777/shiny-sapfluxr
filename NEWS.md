@@ -38,6 +38,8 @@ tagged `legacy-app-0.6.0`.
 * Water use was about 13 to 15% too high with the pre-pulse (the default) and
   fixed wood temperatures. sapfluxr now applies the heat capacity of wood
   correctly. The constant factor has not changed.
+* The Tree page says when a final wound diameter is not used because a date is
+  missing. The wound used to stay at its starting width without a word.
 * The fixed wood temperature on the Water use page starts at the one in the tree
   settings. It always started at 20 °C, whatever the tree file said.
 * More settings have hover help: the tree and probe settings, the spacing model

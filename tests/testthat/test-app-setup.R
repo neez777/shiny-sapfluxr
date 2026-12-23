@@ -127,6 +127,13 @@ test_that("only the part of the form in use counts", {
     session$setInputs(demo_mode = TRUE, `site-load_example` = 1)
     expect_equal(tree()$settings$installation$final_wound_diameter_mm,
                  example_tree()$installation$final_wound_diameter_mm)
+    # A date taken out leaves the final width unused, and the page says so.
+    installed <- input$`tree-installed`
+    session$setInputs(`tree-installed` = "")
+    expect_match(paste(output$`tree-settings_note`$html),
+                 "final_wound_diameter_mm is not used.*add installed")
+    session$setInputs(`tree-installed` = installed)
+    expect_no_match(paste(output$`tree-settings_note`$html), "final_wound_diameter_mm")
     # Growth switched off.
     session$setInputs(`tree-track_wound` = FALSE)
     expect_named(tree()$settings$installation,
