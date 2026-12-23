@@ -31,7 +31,7 @@ mod_calibration_ui <- function(id) {
             ns("enhanced"),
             label_help(
               "Enhanced regression (detect curvature)",
-              "The breakpoint is where a segmented regression of each method on HRM bends. Enhanced also tests whether the relation above the breakpoint is curved, and fits a curve when it is."
+              "The breakpoint is where HRM stops keeping up with the other method: a plot of one against the other bends there. Ticking this also tests whether the relation is curved above the breakpoint, and keeps the result with the analysis. The breakpoint and the calibration are the same either way."
             ),
             value = FALSE
           ),
@@ -57,11 +57,11 @@ mod_calibration_ui <- function(id) {
           status = "primary",
           solidHeader = TRUE,
           help_text(
-            "The threshold is the velocity below which HRM is reliable. Keep the",
-            "breakpoint found (Auto) or enter your own (Manual) after looking at the",
-            "plots. Each method is fitted to HRM only inside its window, from a",
-            "Peclet number up to the threshold or to a second Peclet number,",
-            "so that both methods respond to flow there."
+            "HRM is reliable below the threshold. Look at the plots, then keep the",
+            "breakpoint found (Auto) or enter your own (Manual). Each method is",
+            "fitted to HRM only inside its window, where both respond to flow. The",
+            "window is set in",
+            label_help("Peclet numbers.", peclet_help())
           ),
           shiny::uiOutput(ns("threshold_controls")),
           shiny::actionButton(
@@ -481,11 +481,11 @@ window_controls <- function(ns, method, window) {
   shiny::div(
     style = "margin-bottom: 10px;",
     shiny::tags$strong(label_help(
-      "Window (Peclet)",
-      paste("Readings used to fit this method to HRM. Peclet numbers come from",
-            "spacing-corrected HRM before wound correction, as for sDMA. MHR is flat",
-            "at low flow and Tmax meets HRM only from about 0.7, so their windows",
-            "start above zero.")
+      "Calibration window (Peclet numbers)",
+      paste("Only readings inside this window are used to fit the method to HRM.",
+            "MHR hardly changes below about 0.3, and Tmax meets HRM only from about",
+            "0.7, so their windows start there. Threshold ends the window at the",
+            "threshold velocity above.")
     )),
     shiny::fluidRow(
       shiny::column(

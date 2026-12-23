@@ -22,18 +22,16 @@ mod_velocity_ui <- function(id) {
           ns = ns,
           help_text(
             "Once calculated, Compare variants shows every baseline and HRM option",
-            "side by side. Pulses missing from the record always get a row,",
-            "flagged missing_pulse."
+            "side by side. Pulses missing from the record are given a row with no",
+            "velocity, so that gaps show."
           ),
           shiny::checkboxGroupInput(
             ns("methods"),
             label_help("Methods", paste(
-              "HRM: heat ratio method, from the ratio of the downstream and upstream",
-              "temperature rises over a 40 s window (60 to 100 s after the pulse); best",
-              "at low and reverse flow. MHR: maximum heat ratio, from the ratio of the two peak",
-              "rises; extends the range above HRM. Tmax (Cohen) and Tmax (Kluitenberg):",
-              "from the time the downstream rise peaks; suited to high flow, with no",
-              "solution at low flow. Calibration and sDMA need a second method."
+              "HRM is best for slow and reverse flow. MHR uses the peak temperature",
+              "rises and keeps working at faster flow. Tmax uses the time the downstream",
+              "rise peaks: it suits fast flow and gives no velocity when flow is slow.",
+              "The Calibration and sDMA pages need HRM and at least one other method."
             )),
             choices = c(
               "Heat ratio (HRM)" = "HRM",
@@ -46,11 +44,9 @@ mod_velocity_ui <- function(id) {
           setting_select(
             ns("baseline"), "Pre-pulse baseline",
             paste(
-              "The temperature each rise is measured from. The mean of the 30 s",
-              "before the pulse averages out noise. The mean of the 3 s before the",
-              "pulse follows a temperature that is drifting. The line fitted to the",
-              "30 s before the pulse corrects a steady drift by extending it to the",
-              "pulse."
+              "The temperature each rise is measured from. The 30 s mean averages out",
+              "noise. The 3 s mean is closer to the pulse, for a temperature that is",
+              "drifting. The fitted line carries a steady drift forward to the pulse."
             ),
             choices = c(
               "Mean of the 30 s before the pulse" = "mean_30s",
@@ -64,11 +60,9 @@ mod_velocity_ui <- function(id) {
             setting_select(
               ns("hrm_timing"), "HRM window timing",
               paste(
-                "Where the 60 to 100 s HRM window is counted from. Counting from the",
-                "start of the pulse is the method described by Burgess et al. (2001).",
-                "Counting from the end of the pulse is the method ICT International",
-                "use in Sap Flow Tool, which starts the window the pulse duration",
-                "later."
+                "HRM uses the readings from 60 to 100 s. Burgess et al. (2001) count from",
+                "the start of the pulse. ICT International's Sap Flow Tool counts from its",
+                "end, so its window is later by the length of the pulse."
               ),
               choices = c(
                 "From start of pulse (Burgess)" = "pulse_start",
@@ -78,13 +72,11 @@ mod_velocity_ui <- function(id) {
             setting_select(
               ns("hrm_averaging"), "HRM averaging",
               paste(
-                "How the window is averaged. HRM (Burgess) takes the ratio of the",
-                "downstream and upstream rises at each sample and averages the ratios,",
-                "as Burgess et al. (2001) describe. HRM (ICT) averages the rises over",
-                "the window and takes one ratio, as ICT International's Sap Flow Tool",
-                "does, which is steadier when the upstream rise is small. The two can",
-                "differ by a few per cent, in either direction, depending on how the",
-                "ratio changes across the window."
+                "HRM (Burgess) takes the ratio of the downstream and upstream rises at",
+                "each reading, then averages the ratios (Burgess et al. 2001). HRM (ICT)",
+                "averages the rises first, then takes one ratio, as Sap Flow Tool does. It",
+                "is steadier when the upstream rise is small. The two can differ by a few",
+                "per cent."
               ),
               choices = c(
                 "HRM (Burgess)" = "mean_of_ratios",
@@ -95,12 +87,10 @@ mod_velocity_ui <- function(id) {
           shiny::radioButtons(
             ns("smoothing"),
             label_help("Smoothing", setting_help(
-              "Savitzky-Golay smoothing fits a polynomial to a moving window of each",
-              "raw trace, which reduces sensor noise while keeping the peak's shape.",
-              "The unsmoothed methods are still calculated; smoothed MHR and Tmax are",
-              "added as extra methods (MHR_SG, Tmax_Coh_SG, Tmax_Klu_SG), with the",
-              "time to peak found from the fitted curve to a fraction of a second.",
-              "HRM is not smoothed: it already averages over 40 s."
+              "Savitzky-Golay smoothing reduces noise in the raw traces but keeps the",
+              "shape of each peak. It adds smoothed versions of MHR and Tmax (MHR_SG,",
+              "Tmax_Coh_SG and Tmax_Klu_SG) beside the ordinary ones. HRM is not",
+              "smoothed, as it already averages over 40 s."
             )),
             choices = c("None" = "none", "Savitzky-Golay" = "sg"),
             selected = "none",
@@ -112,18 +102,18 @@ mod_velocity_ui <- function(id) {
             setting_numeric(
               ns("sg_window"), "Smoothing window (s)",
               paste(
-                "How much of the trace each polynomial is fitted to. A longer window",
-                "smooths more but flattens and delays sharp peaks. It is rounded to an",
-                "odd number of samples; 11 s suits traces logged once a second."
+                "How much of the trace is smoothed at a time. A longer window smooths",
+                "more, but flattens and delays sharp peaks. 11 s suits traces logged once",
+                "a second."
               ),
               min = 3, step = 2
             ),
             setting_numeric(
               ns("sg_order"), "Polynomial order",
               paste(
-                "The degree of the polynomial fitted in each window. A higher order",
-                "follows the peak more closely but smooths less. 2 or 3 is usual, and",
-                "it must be smaller than the number of samples in the window."
+                "The order of the curve fitted in each window. A higher order follows the",
+                "peak more closely but smooths less. 2 or 3 is usual. It must be smaller",
+                "than the number of readings in the window."
               ),
               min = 1, max = 6, step = 1
             )
@@ -146,11 +136,10 @@ mod_velocity_ui <- function(id) {
           shiny::numericInput(
             ns("k"),
             label_help("Thermal diffusivity k (cm\u00b2/s)", paste(
-              "How quickly heat spreads through the wet sapwood; every heat velocity",
-              "is proportional to it. It starts at the value from the tree",
-              "settings: the one given there, else the one calculated from the",
-              "wood sample, else the default. Change it to override that for this",
-              "run: only a changed value is written into the script."
+              "How quickly heat spreads through the wet sapwood. HRM and MHR velocities",
+              "are proportional to it. It starts at the value in the tree settings, or",
+              "the one worked out from the wood sample, or the default (0.0025). A value",
+              "you change is used for this run and written into the script."
             )),
             value = NA,
             step = 0.0001
@@ -160,9 +149,9 @@ mod_velocity_ui <- function(id) {
             ns("probe_spacing"),
             label_help("Probe spacing (cm)", paste(
               "The distance from the heater to each temperature needle. It starts at",
-              "the probe's spacing, or the spacing the logger used for logger",
-              "velocities. Change it to override that for this run: only a changed",
-              "value is written into the script."
+              "the spacing in the probe settings or, for imported velocities, the one",
+              "the logger used. A value you change is used for this run and written into",
+              "the script."
             )),
             value = NA,
             step = 0.05
@@ -278,15 +267,11 @@ mod_velocity_ui <- function(id) {
             left = shiny::checkboxGroupInput(
               ns("pulse_show"),
               label_help("Show", paste(
-                "Pre-pulse baseline: the period the temperature rise is measured",
-                "from. Heat pulse: when the heater is on, from 0 s for the pulse",
-                "duration. HRM window: the period HRM averages the temperature ratio",
-                "over. Peaks: the largest rise on each thermistor. MHR and Tmax",
-                "both use the downstream peak, and MHR also uses the upstream",
-                "peak. Peaks (SG), offered when the velocities were calculated with",
-                "Savitzky-Golay smoothing: the peaks of the smoothed trace, found",
-                "between samples, that the _SG methods use (open circles). Windows",
-                "and peaks appear once the velocities are calculated."
+                "Pre-pulse baseline: the readings each rise is measured from. Heat pulse:",
+                "when the heater is on. HRM window: the readings HRM uses. Peaks: the",
+                "largest rises; Tmax uses the downstream one and MHR uses both. Peaks (SG):",
+                "the same from the smoothed trace, when smoothing is on. The windows and",
+                "peaks appear once the velocities are calculated."
               )),
               choices = pulse_show_choices(FALSE),
               selected = c("baseline", "pulse", "hrm", "peaks"),

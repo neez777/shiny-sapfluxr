@@ -111,13 +111,11 @@ timeline_flag_text <- function(reason) {
 #' @noRd
 timeline_flag_help <- function() {
   paste(
-    "The Sensor checks on the Dendrometer page flag days when the sensor was not following the stem.",
-    "Not responding: the daily swing stayed within the sensor's resolution for a week or more,",
-    "as when the band is loose or the logger stopped recording.",
-    "Settling in: after installation or a gap, the band beds in and the record ramps rather",
-    "than cycling each day.",
-    "The readings are kept, but these days are left out of the dendrometer's zero-flow test",
-    "and of its tree water deficit. Hover over a bar for the reason."
+    "The dendrometer was not following the stem on these days, according to the Sensor checks on",
+    "the Dendrometer page. Not responding: it barely moved for a week or more, as when the band",
+    "is loose. Settling in: the band was bedding in after installation or a gap.",
+    "The readings are kept, but the zero-flow test and the tree water deficit leave these days",
+    "out. Hover over a bar for the reason."
   )
 }
 

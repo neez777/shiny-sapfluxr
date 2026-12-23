@@ -20,17 +20,23 @@ mod_sdma_ui <- function(id) {
             ns("secondary"),
             label_help(
               "Secondary method",
-              "The calibrated method used at high Peclet numbers. Only methods calibrated to HRM on the Calibration page are listed."
+              "The method used instead of HRM when flow is fast. Only methods calibrated on the Calibration page are listed."
             ),
             choices = character(0)
           ),
           setting_numeric(
             ns("threshold"), "Peclet threshold",
-            "Pulses with a Peclet number at or above this use the calibrated secondary method; those below keep HRM. HRM loses accuracy as the Peclet number passes about 1.",
+            paste(
+              peclet_help(),
+              "Pulses at or above this threshold use the secondary method; those below",
+              "keep HRM."
+            ),
             min = 0, step = 0.1
           ),
           help_text(
-            "Pulses at or above the threshold use the calibrated secondary method; others keep HRM. A sensor whose secondary method was not calibrated keeps HRM throughout."
+            "sDMA is the selectable dual method approach. Pulse by pulse, it uses HRM",
+            "while flow is slow and the secondary method once flow is fast. A sensor",
+            "whose secondary method was not calibrated keeps HRM throughout."
           ),
           shiny::actionButton(
             ns("run"),

@@ -23,7 +23,7 @@ mod_spacing_ui <- function(id) {
           )),
           choices = c(
             "Segments (constant offset between breaks)" = "segment",
-            "Gradient (offset changes between anchors)" = "gradient"
+            "Gradient (offset changes between zero-flow days)" = "gradient"
           ),
           selected = "segment"
         ),
@@ -32,13 +32,12 @@ mod_spacing_ui <- function(id) {
           ns = ns,
           shiny::radioButtons(
             ns("edge"),
-            label_help("Outside anchor range", paste(
-              "What happens before the first zero-flow day and after the last:",
-              "keep using the nearest day's offset, or leave the velocities",
-              "uncorrected."
+            label_help("Before the first and after the last zero-flow day", paste(
+              "There is nothing to join the offset to there. Keep using the nearest",
+              "day's offset, or leave the velocities uncorrected."
             )),
             choices = c(
-              "Extend the nearest anchor" = "extend",
+              "Keep the nearest day's offset" = "extend",
               "No correction" = "zero"
             ),
             selected = "extend"
@@ -103,8 +102,9 @@ mod_spacing_ui <- function(id) {
           "The offset the chosen model takes off, before you correct. Segments:",
           "each segment between zero-flow days is offset by the chosen",
           "percentile of its readings (0: its lowest velocity, the marked point)",
-          "or by the offset you typed. Gradient: the offset is joined between the",
-          "zero-flow anchors (diamonds). It follows the settings on the left."
+          "or by the offset you typed. Gradient: the offsets measured on the",
+          "zero-flow days (diamonds) are joined by lines. The plot follows the",
+          "settings on the left."
         )
       )),
       corrections_box_ui(ns, collapsed = TRUE),

@@ -271,7 +271,7 @@ shot("zero-flow")
 ### Spacing correction
 
 Removes the zero-flow offset. The offset can be held constant between breaks
-(segments) or allowed to change between zero-flow anchors (gradient). The
+(segments) or allowed to change between zero-flow days (gradient). The
 Burgess correction rescales the whole velocity range, as Burgess et al. (2001)
 derived for a needle that is out of place; the linear correction simply
 subtracts the offset.

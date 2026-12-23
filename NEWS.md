@@ -71,7 +71,7 @@ tagged `legacy-app-0.6.0`.
   unless they are recalculated on the Velocity page. The first step run after
   that now shows a warning when the logger's value is more than 1% from the
   tree's.
-* On the Water use page, "Wood temperature for Z" lists each pulse's
+* On the Water use page, "Wood temperature for the conversion factor (Z)" lists each pulse's
   pre-pulse temperature first and starts with it chosen. Velocities imported
   without a pre-pulse temperature start at the constant factor instead.
 * The Probe and Wound pages say when sapfluxr has no wound coefficients for the
@@ -88,7 +88,7 @@ tagged `legacy-app-0.6.0`.
   when the installed sapfluxr differs from the version the analysis was run
   with.
 * The Spacing correction page's Offsets table lists, for the gradient model,
-  one row per zero-flow anchor and sensor: the offset removed there and the
+  one row per zero-flow day and sensor: the offset removed there and the
   corrections (a, b) at that time. It used to group the readings by their
   offset, which the gradient model interpolates for every reading, so a year
   of data gave a table of about 32,000 rows that took about 30 s to build.

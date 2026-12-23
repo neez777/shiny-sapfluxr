@@ -1,4 +1,4 @@
-# Wood temperature for Z on the Water use page.
+# Wood temperature for the conversion factor (Z) on the Water use page.
 
 flux_velocity <- function(prepulse = TRUE) {
   vh <- data.frame(

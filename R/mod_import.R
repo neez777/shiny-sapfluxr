@@ -491,7 +491,7 @@ mod_import_ui <- function(id, kind) {
         ns("scale"),
         label_help(
           "Micrometres per logged unit",
-          "The number each logged reading is multiplied by. It shows what the reader used: TOMST dendrometers log counts of 0.2717 \u00b5m (8 890 \u00b5m over the counter's span), which are converted to micrometres; other files are kept as logged (1). Change it to convert another dendrometer's readings to micrometres, then click Read again. Only a changed value is written into the script."
+          "The number each logged reading is multiplied by. It shows what the reader used: TOMST dendrometers log counts of 0.2717 \u00b5m (8 890 \u00b5m over the counter's span), which are converted to micrometres; other files are kept as logged (1). To convert another dendrometer's readings, change it and click Read again."
         ),
         value = 1, min = 0, step = 0.0001
       )
@@ -599,7 +599,7 @@ mod_import_ui <- function(id, kind) {
         shiny::numericInput(
           ns("gap_hours"),
           label_help("Split at gaps longer than (h)", setting_help(
-            "A gap in the record longer than this starts a new deployment. A change of logger serial always does. Only a changed value is written into the script."
+            "A gap in the record longer than this starts a new deployment. A change of logger serial number always does."
           )),
           value = analysis_setting(NULL, "deployments.gap_hours"), min = 1, step = 1,
           width = "220px"

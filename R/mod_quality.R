@@ -16,27 +16,26 @@ mod_quality_ui <- function(id) {
         status = "primary",
         solidHeader = TRUE,
         setting_numeric(
-          ns("hard_max"), "Largest believable |Vh| (cm/hr)",
-          "Velocities larger than this in either direction are flagged ERROR.",
+          ns("hard_max"), "Largest believable velocity (cm/hr)",
+          "A velocity larger than this, in either direction, is flagged ERROR.",
           min = 0
         ),
         setting_numeric(
-          ns("outlier_window"), "Outlier window half-width (pulses)",
-          "Each pulse is compared with the mean of the values in a moving window this many pulses either side of it.",
+          ns("outlier_window"), "Outlier window (pulses either side)",
+          "Each pulse is compared with the mean of the pulses around it: itself, this many before it and this many after.",
           min = 1, step = 1
         ),
         setting_numeric(
           ns("outlier_threshold"), "Outlier threshold (SD)",
-          "A pulse more than this many standard deviations from its moving-window mean is flagged SUSPECT as an outlier.",
+          "A pulse more than this many standard deviations from the mean of the pulses around it is flagged SUSPECT as an outlier.",
           min = 0
         ),
         setting_numeric(
-          ns("max_change"), "Largest step change (cm/hr)",
-          paste("A change larger than this from one pulse to the next is flagged SUSPECT as a",
-                "rapid change. Across missing or flagged pulses the change is spread over the",
-                "pulses it spans, so a gap of one pulse allows twice this. Each pulse is",
-                "compared with the last one not flagged, so the pulse after a spike is",
-                "judged against the pulse before it."),
+          ns("max_change"), "Largest change between pulses (cm/hr)",
+          paste("A pulse that differs by more than this from the last good one is flagged",
+                "SUSPECT as a rapid change. More is allowed across a gap: twice this for one",
+                "missing pulse, three times for two. The pulse after a spike is compared",
+                "with the one before the spike."),
           min = 0
         ),
         shiny::checkboxInput(
@@ -48,7 +47,7 @@ mod_quality_ui <- function(id) {
         shiny::checkboxInput(
           ns("cross_sensor"),
           label_help("Compare sensors at each time",
-                     "Flags a reading far from the mean of every sensor's and method's readings at the same time. A reading can only be 3 standard deviations from the mean when there are at least 11 readings, so with one tree it finds little unless the threshold is lowered."),
+                     "Flags a reading far from the mean of all the readings, from every sensor and method, at the same time. A reading can only be more than 3 standard deviations from the mean when there are at least 11 of them, so with one tree this finds little unless you lower the threshold."),
           value = FALSE
         ),
         shiny::conditionalPanel(
@@ -56,7 +55,7 @@ mod_quality_ui <- function(id) {
           ns = ns,
           setting_numeric(
             ns("cross_sensor_threshold"), "Cross-sensor threshold (SD)",
-            "At each time with three or more sensor readings, a reading more than this many standard deviations from their mean is flagged SUSPECT.",
+            "At each time with at least three readings, a reading more than this many standard deviations from their mean is flagged SUSPECT.",
             min = 0
           )
         ),

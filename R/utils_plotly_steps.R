@@ -543,10 +543,10 @@ offset_plotly <- function(d, model = c("segment", "gradient"), minima = NULL,
       if (nrow(a) > 0L) {
         p_i <- plotly::add_trace(
           p_i, x = plotly_time(a$timestamp), y = a$vh_value,
-          type = "scatter", mode = "markers", name = "Zero-flow anchor",
-          legendgroup = "anchor", showlegend = first("Zero-flow anchor"),
+          type = "scatter", mode = "markers", name = "Zero-flow day",
+          legendgroup = "anchor", showlegend = first("Zero-flow day"),
           marker = list(color = offset_colour, size = 9, symbol = "diamond"),
-          hovertemplate = "<b>Zero-flow anchor</b><br>%{x}<br>%{y:.2f} cm/hr<extra></extra>"
+          hovertemplate = "<b>Zero-flow day</b><br>%{x}<br>%{y:.2f} cm/hr<extra></extra>"
         )
       }
     }
@@ -570,9 +570,9 @@ offset_plotly <- function(d, model = c("segment", "gradient"), minima = NULL,
     }
   }
   subtitle <- if (identical(model, "segment")) {
-    "HRM before spacing correction; each segment's offset is its lowest velocity"
+    "HRM before spacing correction, with the offset of each segment"
   } else {
-    "HRM before spacing correction; the offset is joined between zero-flow anchors"
+    "HRM before spacing correction, with the offset joined between zero-flow days"
   }
   p <- classic_layout(
     stacked$p, "Zero-flow offset", subtitle, paste0("offset_", model),

@@ -42,7 +42,7 @@ mod_clock_ui <- function(id) {
             ),
             shiny::actionButton(
               ns("reset_default"),
-              "Format default",
+              "Usual for this format",
               icon = shiny::icon("undo"),
               class = "btn-default btn-sm"
             )
@@ -217,9 +217,9 @@ mod_clock_server <- function(id, source, kind, site, variable = NULL,
         shiny::tags$li(
           shiny::strong("In force: "),
           utc_offset_label(cur),
-          if (is.null(applied_offset())) " (format default, not yet confirmed)" else " (applied)"
+          if (is.null(applied_offset())) " (usual for this format, not yet confirmed)" else " (applied)"
         ),
-        shiny::tags$li(shiny::strong("Format default: "), default_txt),
+        shiny::tags$li(shiny::strong("Usual for this format: "), default_txt),
         shiny::tags$li(shiny::strong("Slider: "), utc_offset_label(off))
       )
 

@@ -67,7 +67,10 @@ mod_explore_ui <- function(id) {
             3,
             shiny::selectInput(
               ns("column"),
-              "Velocity column",
+              label_help("Velocity column", paste(
+                "Which stage of the analysis to plot. Current best is the velocity after",
+                "the last correction applied.", peclet_help()
+              )),
               choices = c("Current best" = "vh_cm_hr"),
               selected = "vh_cm_hr"
             )

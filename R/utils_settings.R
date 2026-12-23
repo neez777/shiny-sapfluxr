@@ -71,9 +71,21 @@ label_help <- function(label, help) {
 setting_help <- function(...) {
   paste(
     paste(...),
-    "The box starts at the analysis setting (the package default unless a",
-    "settings file changes it). Change it to override the setting for this",
-    "run: only changed values are written into the script."
+    "It starts at the default, or at the value in your settings file. A value",
+    "you change is used for this run and written into the script."
+  )
+}
+
+#' What the Peclet number means
+#'
+#' @return Character string.
+#' @keywords internal
+#' @noRd
+peclet_help <- function() {
+  paste(
+    "The Peclet number compares the heat carried by the sap with the heat",
+    "spreading through the wood. Below 1, spreading dominates and HRM is",
+    "reliable. Above 1, flow is fast and HRM starts to read low."
   )
 }
 

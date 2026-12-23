@@ -25,14 +25,10 @@ mod_zero_flow_ui <- function(id) {
         shiny::radioButtons(
           ns("approach"),
           label_help("Approach", paste(
-            "Stable nights: days when every chosen source shows zero flow over",
-            "the predawn window (low, steady sap flow; no evaporative demand; a",
-            "stem on its overnight plateau; wet soil; still air).",
-            "Changepoints: dates where the daily minimum velocity shifts, which",
-            "mark where the probe alignment changed (segment breaks only).",
-            "Dates I choose: zero-flow days you already know, for example from",
-            "field notes or rain. Cut stem: the offset after the stem was cut",
-            "below the sensor at the end of the deployment."
+            "How to find times with no sap flow. Stable nights is the usual choice.",
+            "Changepoints suits a probe that moved during the record. Dates I choose",
+            "uses days you already know had no flow. Cut stem uses the end of the",
+            "record, after the stem was cut below the sensor."
           )),
           choices = c(
             "Stable nights" = "stable",
@@ -105,15 +101,10 @@ mod_zero_flow_ui <- function(id) {
             setting_numeric(
               ns("crit_dendro_rate_steps_max"), "Fastest hourly change at most (sensor steps)",
               paste(
-                "The stem must hold steady: a stem whose size does not change is",
-                "not taking water into storage. The dendrometer is smoothed over an",
-                "hour and its change over each hour of the predawn window is taken;",
-                "the fastest of those, in sensor steps, must be at most this. 1 means",
-                "no change the sensor can show. The stem does not have to be full:",
-                "in dry soil it settles below the previous day's size, and that",
-                "still counts. With a checked record the test uses the",
-                "jump-corrected values, and nights flagged as not responding or",
-                "settling in are decided by the other sources."
+                "A stem that is not changing size before dawn is not taking up water.",
+                "This is the largest change allowed over any hour, in sensor steps (the",
+                "smallest change the sensor can show). The stem does not have to be",
+                "full: in dry soil it stops changing before that."
               ),
               min = 0, step = 1
             )
@@ -163,12 +154,9 @@ mod_zero_flow_ui <- function(id) {
           shiny::radioButtons(
             ns("predawn_mode"),
             label_help("Predawn window", setting_help(
-              "The hours judged each night (stable nights) and averaged for the",
-              "offset on each zero-flow day. Fixed clock hours judges",
-              "the same hours every night. Hours before dawn moves the window",
-              "with the sunrise, which suits long records where dawn shifts",
-              "with the season; dawn is found for each day at the site's",
-              "latitude and longitude."
+              "The hours tested each night, and averaged to give each zero-flow day's",
+              "offset. Fixed clock hours are the same every night. Hours before dawn",
+              "follow the sunrise at your site, which suits long records."
             )),
             choices = c("Fixed clock hours" = "static", "Hours before dawn" = "dynamic"),
             selected = "static",
@@ -199,7 +187,7 @@ mod_zero_flow_ui <- function(id) {
           ns = ns,
           setting_numeric(
             ns("min_n_points"), "Fewest readings in the window",
-            "A night is judged only if the predawn window holds at least this many readings. Hourly data give one reading per hour of window, so widen the window or lower this.",
+            "A night is tested only if the predawn window holds at least this many readings. Hourly data give one reading for each hour of the window, so widen the window or lower this.",
             min = 1, step = 1
           )
         ),
@@ -217,7 +205,7 @@ mod_zero_flow_ui <- function(id) {
           ns = ns,
           setting_select(
             ns("penalty"), "Penalty",
-            "The PELT penalty for adding a changepoint. MBIC is the most cautious and finds the fewest breaks; AIC finds the most.",
+            "How strongly the method (PELT) avoids adding another break. MBIC is the most cautious and finds the fewest breaks; AIC finds the most.",
             choices = c("MBIC" = "MBIC", "BIC" = "BIC", "AIC" = "AIC")
           )
         ),
@@ -239,7 +227,7 @@ mod_zero_flow_ui <- function(id) {
           ),
           setting_numeric(
             ns("settle_hours"), "Settling time after the cut (hours)",
-            "Readings this long after the cut are left out while the trace settles; the offset is the mean velocity after that.",
+            "Readings for this long after the cut are left out, while the velocity settles. The offset is the mean velocity after that.",
             min = 0
           )
         ),
@@ -275,14 +263,11 @@ mod_zero_flow_ui <- function(id) {
           help_text(label_help(
             "The dendrometer line is not the raw measurement.",
             paste(
-              "When the record was checked on the Dendrometer page, it is shown as tree water",
-              "deficit: the largest stem size reached so far minus the current size, after",
-              "sensor jumps were removed. 0 means the stem is as full as it has been; higher",
-              "values are a growing deficit. Days flagged as not responding or settling in are",
-              "left out (gaps in the line). The zero-flow test uses the same checked record but",
-              "looks for a plateau (the stem has stopped changing before dawn), not for a",
-              "deficit of 0: in dry soil the stem may never refill fully even when sap flow has",
-              "stopped. An unchecked record is shown as its change from its median."
+              "A record checked on the Dendrometer page is drawn as tree water deficit: how",
+              "far the stem is below the largest size it has reached. 0 is full. Gaps are days",
+              "when the sensor was not following the stem. The zero-flow test looks for a stem",
+              "that has stopped changing, not for a deficit of 0. An unchecked record is drawn",
+              "as its change from its median."
             )
           ))
         )
@@ -350,10 +335,10 @@ mod_zero_flow_server <- function(id, project, status) {
     output$approach_help <- shiny::renderUI({
       desc <- switch(
         input$approach,
-        stable = "Finds nights when every chosen source meets its zero-flow test over the predawn window.",
-        changepoint = "Finds abrupt shifts in the daily minimum velocity, which become segment breaks.",
-        manual = "Uses the dates you give as zero-flow days and segment breaks.",
-        cut_stem = "Takes the end-of-deployment offset from the mean velocity after the stem was cut below the sensor.",
+        stable = "Finds nights when every source ticked below passes its test before dawn, such as low, steady sap flow and almost no evaporative demand.",
+        changepoint = "Finds dates when the daily minimum velocity shifts. They split the record into segments but give no offsets, so use the Segments model on the Spacing page.",
+        manual = "Uses the dates you give, for example from field notes or rain. Each gives an offset and starts a new segment.",
+        cut_stem = "The offset is the mean velocity from the end of the settling time to the end of the record.",
         ""
       )
       help_text(desc)

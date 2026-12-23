@@ -17,7 +17,7 @@ mod_wound_ui <- function(id) {
           ns("diameter_source"),
           label_help(
             "Wound diameter",
-            "From the tree settings uses the drill bit diameter plus the wound addition on each side, growing over time if a final diameter and dates are set (listed below), and going back to the starting size at each reinstallation. A fixed diameter applies one value to the whole record; it starts at the tree settings' starting width."
+            "From the tree settings: the wound starts at the drill bit's width plus the wound addition on each side. It grows if the settings give a final diameter and its dates, and goes back to its starting size at each reinstallation. A fixed diameter: one width for the whole record."
           ),
           choices = c("From the tree settings" = "tree", "A fixed diameter" = "fixed"),
           selected = "tree"
@@ -85,7 +85,7 @@ mod_wound_ui <- function(id) {
           ns("coefficients"),
           label_help(
             "Coefficient table",
-            "Wound coefficients by probe needle spacing. The 5 mm and 6 mm tables are published by Burgess et al. (2001). For 7.5 to 8 mm they come from a numerical wound model that reproduces the published tables, at the probe's needle diameter (1.0 to 2.0 mm). From the probe spacing uses the probe settings. For other probes, make a coefficient file in R with the sapfluxrwound package and load it here."
+            "The coefficients turn the wound's width into a correction, and depend on the probe's needle spacing. From the probe spacing picks the right ones. The 5 and 6 mm tables are published; those for 7.5 and 8 mm come from a model that reproduces them. For other probes, make a file in R with the sapfluxrwound package and load it below."
           ),
           choices = c(
             "From the probe spacing" = "",
@@ -132,7 +132,9 @@ mod_wound_ui <- function(id) {
         status = "info",
         solidHeader = TRUE,
         help_text(
-          "The Peclet number is calculated here, from the HRM velocity just before wound correction (after spacing correction), and later used by sDMA."
+          peclet_help(),
+          "It is calculated here, from HRM just before the wound correction, and",
+          "used on the Calibration and sDMA pages."
         ),
         DT::DTOutput(ns("summary")),
         shiny::uiOutput(ns("coefficients_used"))

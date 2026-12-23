@@ -74,7 +74,7 @@ mod_export_ui <- function(id) {
               "Whole-tree flow" = "tree",
               "Daily totals" = "daily",
               "Hourly totals" = "hourly",
-              "Zero-flow anchors" = "anchors",
+              "Zero-flow days and offsets" = "anchors",
               "Calibration fits" = "fits",
               "Sensor position check" = "position"
             ),
@@ -114,12 +114,10 @@ mod_export_ui <- function(id) {
         shiny::selectizeInput(
           ns("plots"),
           label_help("Plots", paste(
-            "Press Recreate in R under a plot to add the sapfluxr command that draws",
-            "it to the end of the script. Remove a plot with its x. The commands draw",
-            "the plots from the finished analysis as ggplot2 plots, with the",
-            "methods, sensors, stages, time window and elements chosen when the",
-            "button was pressed. The ggplot2 version is static: zoom it with the",
-            "time window, and save it with ggplot2::ggsave()."
+            "To add a plot here, press Recreate in R under it. The script then ends",
+            "with the command that draws it, with the methods, sensors and time",
+            "window you had chosen. Remove a plot with its x. In R the plot is a",
+            "ggplot2 plot: it does not zoom, and ggplot2::ggsave() saves it."
           )),
           choices = NULL, multiple = TRUE, width = "100%",
           options = list(

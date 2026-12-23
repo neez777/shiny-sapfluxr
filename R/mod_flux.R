@@ -17,8 +17,8 @@ mod_flux_ui <- function(id) {
         shiny::radioButtons(
           ns("temperature"),
           label_help(
-            "Wood temperature for Z",
-            "Z converts heat velocity to sap flux density and depends a little on wood temperature (Becker and Edwards 1999). Pre-pulse evaluates it for each pulse from the wood temperature measured before the pulse; fixed evaluates it at the temperature you give; constant uses the factor calculated from the wood sample. Velocities imported without a pre-pulse temperature start at constant."
+            "Wood temperature for the conversion factor (Z)",
+            "Z converts heat velocity to sap flux density, and changes a little with wood temperature (Becker and Edwards 1999). Each pulse: the temperature measured just before that pulse. Fixed: one temperature that you give. Constant: the factor from the wood sample, whatever the temperature. Imported velocities that came without temperatures start at Constant."
           ),
           choices = c(
             "Each pulse's pre-pulse temperature" = "dynamic",
@@ -34,7 +34,7 @@ mod_flux_ui <- function(id) {
             ns("temperature_c"),
             label_help(
               "Wood temperature (\u00b0C)",
-              "The box starts at the typical wood temperature in the tree settings, or 20 \u00b0C when they have none. Change it to override that for this run: only a changed value is written into the script."
+              "It starts at the typical wood temperature in the tree settings, or 20 \u00b0C when they have none. A value you change is used for this run and written into the script."
             ),
             value = 20
           )
@@ -56,11 +56,11 @@ mod_flux_ui <- function(id) {
           label_help(
             "Unmeasured inner sapwood",
             paste(
-              "Each sensor measures the wood within about 0.5 cm of it, so sapwood deeper",
-              "than that has no measurement. Linear decay assumes velocity falls to zero",
-              "across it, as sap velocity usually declines with depth. Constant velocity",
-              "carries the deepest sensor's velocity to the heartwood, as Sap Flow Tool",
-              "does; use it to compare totals with Sap Flow Tool."
+              "A sensor measures the wood within about 0.5 cm of it, so deeper sapwood",
+              "has to be estimated. Linear decay lets velocity fall in a straight line",
+              "to zero at the heartwood, as sap flow usually slows with depth. Constant",
+              "velocity carries the deepest sensor's velocity to the heartwood, as Sap",
+              "Flow Tool does; use it to compare totals with that program."
             )
           ),
           choices = c(
@@ -80,14 +80,14 @@ mod_flux_ui <- function(id) {
           ns("methods"),
           label_help(
             "Methods",
-            "When sDMA has been applied it is listed first and is the only method ticked to start with; otherwise every method is ticked. Tick others to compare them. A method with no sap flux density values (for example Tmax when flow was too slow) is left out of the totals rather than shown as zero."
+            "If you have applied sDMA, it is listed first and is the only one ticked; otherwise every method is ticked. Tick others to compare them. A method with no values, such as Tmax when flow was too slow, is left out of the totals rather than shown as zero."
           ),
           choices = character(0),
           selected = character(0)
         ),
         shiny::tags$h5(label_help(
           "Tree dimensions",
-          "The boxes start at the sizes in the tree settings. Change one to override it for this run: only changed values are written into the script. A box left empty has no measurement and must be filled in."
+          "The boxes start at the sizes in the tree settings. A value you change is used for this run and written into the script. An empty box has no measurement and must be filled in."
         )),
         shiny::numericInput(ns("dbh_cm"), "DBH (cm)", value = NA, min = 0),
         shiny::numericInput(
@@ -110,10 +110,10 @@ mod_flux_ui <- function(id) {
           label_help(
             "Minimum completeness of totals (0-1)",
             paste(
-              "Integrate also totals the flow for each hour and day. Totals for",
-              "periods with a smaller share of their readings than this are set to",
-              "missing. 0 (the default) keeps every period; 0.9 keeps periods with",
-              "at least 90% of their readings."
+              "The Integrate button also adds up the flow for each hour and day. An",
+              "hour or day with a smaller share of its readings than this gets no",
+              "total. 0 (the default) keeps them all; 0.9 keeps those with at least",
+              "90% of their readings."
             )
           ),
           value = 0,
