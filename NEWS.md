@@ -58,6 +58,10 @@ tagged `legacy-app-0.6.0`.
 * The Quality page's rapid-change check (sapfluxr's `flag_quality()`)
   no longer flags the reading after a spike, so a lone spike is one reading
   and is filled at the default gap length.
+* Velocities calculated by a logger keep the logger's thermal diffusivity
+  unless they are recalculated on the Velocity page. The first step run after
+  that now shows a warning when the logger's value is more than 1% from the
+  tree's.
 * On the Water use page, "Wood temperature for Z" lists each pulse's
   pre-pulse temperature first and starts with it chosen. Velocities imported
   without a pre-pulse temperature start at the constant factor instead.
