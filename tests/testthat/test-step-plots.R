@@ -296,15 +296,15 @@ test_that("the calibration page finds breakpoints and passes a changed window", 
   shiny::testServer(mod_calibration_server, args = list(project = project, status = status), {
     session$setInputs(secondary = "MHR", enhanced = FALSE, find = 1)
     expect_false(is.null(found()))
-    expect_match(output$threshold_controls$html, "win_lower_MHR", fixed = TRUE)
+    expect_match(output$breakpoint_controls$html, "win_lower_MHR", fixed = TRUE)
 
     # Left at the settings, no window is passed.
-    session$setInputs(win_lower_MHR = 0.3, win_upper_mode_MHR = "threshold")
+    session$setInputs(win_lower_MHR = 0.3, win_upper_mode_MHR = "breakpoint")
     expect_null(window_args(windows(), project()))
 
     session$setInputs(win_lower_MHR = 0.2, run = 1)
     expect_identical(step_args(project(), "calibrate_methods")$window,
-                     list(MHR = c("0.2", "threshold")))
+                     list(MHR = c("0.2", "breakpoint")))
     fits <- project()$calibration$fits
     expect_true(all(fits$window_lower_pe[fits$calibrated] == 0.2))
   })

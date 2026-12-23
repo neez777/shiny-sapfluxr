@@ -81,7 +81,7 @@ test_that("the example analysis runs through every page", {
     expect_null(step_args(project(), "find_zero_flow")$predawn_window)
     expect_null(step_args(project(), "find_zero_flow")$min_segment_days)
     expect_null(step_args(project(), "calibrate_methods")$regression)
-    expect_null(step_args(project(), "calibrate_methods")$threshold)
+    expect_null(step_args(project(), "calibrate_methods")$breakpoint)
     expect_null(step_args(project(), "calibrate_methods")$window)
     expect_null(step_args(project(), "integrate_flux")$methods)
     expect_null(step_args(project(), "aggregate_flux")$min_completeness)
@@ -115,7 +115,7 @@ test_that("the example analysis runs through every page", {
       "quality-flags_plot", "quality-flags_table", "quality-position_table",
       "zero_flow-zero_flow_plot", "zero_flow-anchors_table", "zero_flow-nights_table",
       "spacing-plot", "spacing-offsets", "wound-plot", "wound-summary", "wound-wound_settings",
-      "calibration-threshold_controls", "calibration-diagnostics", "calibration-plot", "sdma-plot", "sdma-method_counts",
+      "calibration-breakpoint_controls", "calibration-diagnostics", "calibration-plot", "sdma-plot", "sdma-method_counts",
       "sdma-peclet_quantiles", "water_use-plot", "water_use-daily_table",
       "water_use-total_area", "water_use-rings_table", "explore-plot", "explore-pulse_info",
       "export-summary", "export-steps_table", "export-script_text", "export-table_info"

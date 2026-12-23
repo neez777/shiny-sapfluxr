@@ -2,7 +2,7 @@
 #'
 #' Modelled on the earlier app: find each sensor and method's breakpoint,
 #' review the segmented regression and its residuals, keep the breakpoint or
-#' set a threshold by hand, choose each method's calibration window in Peclet
+#' set one by hand, choose each method's calibration window in Peclet
 #' numbers, then calibrate.
 #'
 #' @param id Module namespace identifier.
@@ -53,17 +53,17 @@ mod_calibration_ui <- function(id) {
         ns = ns,
         shinydashboard::box(
           width = NULL,
-          title = "Thresholds and windows",
+          title = "Breakpoints and windows",
           status = "primary",
           solidHeader = TRUE,
           help_text(
-            "HRM is reliable below the threshold. Look at the plots, then keep the",
-            "breakpoint found (Auto) or enter your own (Manual). Each method is",
+            "HRM is reliable below the breakpoint. Look at the plots, then keep the",
+            "one found (Auto) or enter your own (Manual). Each method is",
             "fitted to HRM only inside its window, where both respond to flow. The",
             "window is set in",
             label_help("Peclet numbers.", peclet_help())
           ),
-          shiny::uiOutput(ns("threshold_controls")),
+          shiny::uiOutput(ns("breakpoint_controls")),
           shiny::actionButton(
             ns("run"),
             "Calibrate",
@@ -179,12 +179,12 @@ mod_calibration_server <- function(id, project, status) {
         return()
       }
       # The breakpoints do not depend on the window, so they are found with
-      # every reading up to the threshold: a narrow window cannot hide them.
+      # every reading up to the breakpoint: a narrow window cannot hide them.
       result <- shiny::withProgress(
         message = "Finding breakpoints", value = 0.5,
         capture_conditions(function() {
           sapfluxr::calibrate_methods(x, secondary = sec, regression = regression(),
-                                      window = c(0, "threshold"), min_points = 1)
+                                      window = c(0, "breakpoint"), min_points = 1)
         })
       )
       if (!is.null(result$error)) {
@@ -196,7 +196,7 @@ mod_calibration_server <- function(id, project, status) {
                  regression = regression(), key = calibration_key(x)))
     })
 
-    output$threshold_controls <- shiny::renderUI({
+    output$breakpoint_controls <- shiny::renderUI({
       f <- found()
       if (is.null(f)) {
         return(help_text("Press \"Find breakpoints\" to see them here, or calibrate",
@@ -209,8 +209,8 @@ mod_calibration_server <- function(id, project, status) {
           fit <- fits[fits$method == m & fits$sensor_position == s, , drop = FALSE][1, ]
           id <- paste0(s, "_", m)
           seg_r2 <- f$comparisons[[id]]$r_squared %||% NA_real_
-          found_txt <- if (is.finite(fit$threshold)) {
-            sprintf("%.1f cm/hr%s", fit$threshold,
+          found_txt <- if (is.finite(fit$breakpoint)) {
+            sprintf("%.1f cm/hr%s", fit$breakpoint,
                     if (is.finite(seg_r2)) sprintf(" (R\u00b2 %.2f)", seg_r2) else "")
           } else {
             "none found"
@@ -218,7 +218,7 @@ mod_calibration_server <- function(id, project, status) {
           if (!isTRUE(fit$calibrated) && identical(fit$reason, "no_daily_flow")) {
             found_txt <- "no daily flow: left uncalibrated"
           }
-          mode_id <- ns(paste0("thr_mode_", id))
+          mode_id <- ns(paste0("bp_mode_", id))
           shiny::div(
             style = "margin-bottom: 8px;",
             shiny::div(shiny::tags$strong(paste0(plot_sensor_label(s), ":")), found_txt),
@@ -233,8 +233,8 @@ mod_calibration_server <- function(id, project, status) {
                 6,
                 shiny::conditionalPanel(
                   condition = sprintf("input['%s'] == 'manual'", mode_id),
-                  shiny::numericInput(ns(paste0("thr_value_", id)), NULL,
-                                      value = if (is.finite(fit$threshold)) round(fit$threshold, 1) else 5,
+                  shiny::numericInput(ns(paste0("bp_value_", id)), NULL,
+                                      value = if (is.finite(fit$breakpoint)) round(fit$breakpoint, 1) else 5,
                                       min = 0, step = 0.5, width = "100%")
                 )
               )
@@ -253,7 +253,7 @@ mod_calibration_server <- function(id, project, status) {
       if (is.null(f)) return(NULL)
       methods <- unique(f$fits$method)
       stats::setNames(lapply(methods, function(m) {
-        mode <- input[[paste0("win_upper_mode_", m)]] %||% "threshold"
+        mode <- input[[paste0("win_upper_mode_", m)]] %||% "breakpoint"
         list(lower = num_or_null(input[[paste0("win_lower_", m)]]),
              upper = if (identical(mode, "peclet")) {
                num_or_null(input[[paste0("win_upper_", m)]]) %||% NA_real_
@@ -263,15 +263,15 @@ mod_calibration_server <- function(id, project, status) {
       }), methods)
     })
 
-    # Manual thresholds as calibrate_methods() takes them: c(outer_MHR = 7).
-    manual_thresholds <- shiny::reactive({
+    # Manual breakpoints as calibrate_methods() takes them: c(outer_MHR = 7).
+    manual_breakpoints <- shiny::reactive({
       f <- found()
       if (is.null(f)) return(NULL)
       pairs <- unique(paste0(f$fits$sensor_position, "_", f$fits$method))
       out <- numeric(0)
       for (id in pairs) {
-        if (identical(input[[paste0("thr_mode_", id)]], "manual")) {
-          v <- num_or_null(input[[paste0("thr_value_", id)]])
+        if (identical(input[[paste0("bp_mode_", id)]], "manual")) {
+          v <- num_or_null(input[[paste0("bp_value_", id)]])
           if (!is.null(v)) out[[id]] <- v
         }
       }
@@ -295,7 +295,7 @@ mod_calibration_server <- function(id, project, status) {
     })
 
     # One segmented and one residuals plot per method, following the sensor
-    # and the threshold chosen.
+    # and the breakpoint chosen.
     shiny::observe({
       f <- found()
       shiny::req(f)
@@ -311,9 +311,9 @@ mod_calibration_server <- function(id, project, status) {
               paste("No regression for", method, "on the", s, "sensor.")
             ))
             fit <- f$fits[f$fits$sensor_position == s & f$fits$method == method, , drop = FALSE]
-            manual <- identical(input[[paste0("thr_mode_", id)]], "manual")
-            threshold <- if (manual) num_or_null(input[[paste0("thr_value_", id)]]) else fit$threshold[1]
-            calibration_diagnostic_data(comp, threshold, manual = manual)
+            manual <- identical(input[[paste0("bp_mode_", id)]], "manual")
+            breakpoint <- if (manual) num_or_null(input[[paste0("bp_value_", id)]]) else fit$breakpoint[1]
+            calibration_diagnostic_data(comp, breakpoint, manual = manual)
           })
           output[[paste0("seg_", method)]] <- shiny::renderPlot({
             calibration_segmented_ggplot(diag(), method, input$diag_sensor %||% "outer")
@@ -330,7 +330,7 @@ mod_calibration_server <- function(id, project, status) {
       if (length(sec) == 0) sec <- NULL
       args <- list(
         secondary = sec,
-        threshold = manual_thresholds(),
+        breakpoint = manual_breakpoints(),
         regression = setting_arg(regression(), regression_default()),
         window = window_args(windows(), project())
       )
@@ -426,7 +426,7 @@ calibration_key <- function(x) {
 #' @param x A `sapflow` object or `NULL` (package settings).
 #' @param method Secondary method name.
 #' @return `list(lower, upper)` in Peclet numbers; `upper` is `NA` for "up to
-#'   the threshold".
+#'   the breakpoint".
 #' @keywords internal
 #' @noRd
 default_window <- function(x, method) {
@@ -438,7 +438,7 @@ default_window <- function(x, method) {
       up <- w[[2L]]
       return(list(
         lower = as.numeric(w[[1L]]),
-        upper = if (identical(tolower(as.character(up)), "threshold")) NA_real_ else as.numeric(up)
+        upper = if (identical(tolower(as.character(up)), "breakpoint")) NA_real_ else as.numeric(up)
       ))
     }
   }
@@ -452,7 +452,7 @@ default_window <- function(x, method) {
 #'
 #' @param windows Named list by method of `list(lower, upper)`, as entered.
 #' @param x A `sapflow` object, for the settings.
-#' @return A named list such as `list(MHR = c(0.2, "threshold"))`, or `NULL`.
+#' @return A named list such as `list(MHR = c(0.2, "breakpoint"))`, or `NULL`.
 #' @keywords internal
 #' @noRd
 window_args <- function(windows, x) {
@@ -463,7 +463,7 @@ window_args <- function(windows, x) {
     d <- default_window(x, m)
     same_upper <- if (is.na(w$upper)) is.na(d$upper) else isTRUE(all.equal(w$upper, d$upper))
     if (isTRUE(all.equal(w$lower, d$lower)) && same_upper) next
-    out[[m]] <- if (is.na(w$upper)) c(w$lower, "threshold") else c(w$lower, w$upper)
+    out[[m]] <- if (is.na(w$upper)) c(w$lower, "breakpoint") else c(w$lower, w$upper)
   }
   if (length(out) == 0L) NULL else out
 }
@@ -484,20 +484,20 @@ window_controls <- function(ns, method, window) {
       "Calibration window (Peclet numbers)",
       paste("Only readings inside this window are used to fit the method to HRM.",
             "MHR hardly changes below about 0.3, and Tmax meets HRM only from about",
-            "0.7, so their windows start there. Threshold ends the window at the",
-            "threshold velocity above.")
+            "0.7, so their windows start there. Choose Breakpoint to end the window",
+            "at the breakpoint above, or Peclet to enter a Peclet number.")
     )),
     shiny::fluidRow(
       shiny::column(
-        4,
+        3,
         shiny::numericInput(ns(paste0("win_lower_", method)), "From",
                             value = window$lower, min = 0, step = 0.05, width = "100%")
       ),
       shiny::column(
-        4,
+        5,
         shiny::selectInput(mode_id, "To",
-                           choices = c("Threshold" = "threshold", "Peclet" = "peclet"),
-                           selected = if (is.na(window$upper)) "threshold" else "peclet",
+                           choices = c("Breakpoint" = "breakpoint", "Peclet" = "peclet"),
+                           selected = if (is.na(window$upper)) "breakpoint" else "peclet",
                            width = "100%")
       ),
       shiny::column(
@@ -516,16 +516,16 @@ window_controls <- function(ns, method, window) {
 #' Paired readings and the two-segment fit for one sensor and method
 #'
 #' @param comp A breakpoint regression from `x$calibration$comparisons`.
-#' @param threshold The breakpoint or the threshold entered (cm/hr).
-#' @param manual Whether the threshold was entered by hand: the two segments
+#' @param breakpoint The breakpoint found or entered (cm/hr).
+#' @param manual Whether the breakpoint was entered by hand: the two segments
 #'   are then fitted either side of it; otherwise the segmented regression's
 #'   own fit is used where it can be.
 #' @return Data frame of `primary` (HRM), `secondary`, `fitted` and
-#'   `residual` (cm/hr), with attributes `"threshold"`, `"r_squared"` and
+#'   `residual` (cm/hr), with attributes `"breakpoint"`, `"r_squared"` and
 #'   `"manual"`.
 #' @keywords internal
 #' @noRd
-calibration_diagnostic_data <- function(comp, threshold, manual = FALSE) {
+calibration_diagnostic_data <- function(comp, breakpoint, manual = FALSE) {
   md <- comp$merged_data
   d <- data.frame(primary = as.numeric(md$Vh_cm_hr_primary),
                   secondary = as.numeric(md$Vh_cm_hr_secondary))
@@ -540,8 +540,8 @@ calibration_diagnostic_data <- function(comp, threshold, manual = FALSE) {
   }
   if (is.null(fitted) || length(fitted) != nrow(d)) {
     fitted <- rep(NA_real_, nrow(d))
-    if (length(threshold) == 1L && is.finite(threshold)) {
-      for (side in list(d$primary <= threshold, d$primary > threshold)) {
+    if (length(breakpoint) == 1L && is.finite(breakpoint)) {
+      for (side in list(d$primary <= breakpoint, d$primary > breakpoint)) {
         if (sum(side) >= 5L) {
           fit <- stats::lm(secondary ~ primary, data = d[side, , drop = FALSE])
           fitted[side] <- stats::predict(fit, newdata = d[side, , drop = FALSE])
@@ -555,7 +555,7 @@ calibration_diagnostic_data <- function(comp, threshold, manual = FALSE) {
   d$residual <- d$secondary - d$fitted
   ok <- is.finite(d$residual)
   r2 <- 1 - sum(d$residual[ok]^2) / sum((d$secondary[ok] - mean(d$secondary[ok]))^2)
-  attr(d, "threshold") <- threshold
+  attr(d, "breakpoint") <- breakpoint
   attr(d, "r_squared") <- r2
   attr(d, "manual") <- manual
   d
@@ -570,12 +570,13 @@ calibration_diagnostic_data <- function(comp, threshold, manual = FALSE) {
 #' @keywords internal
 #' @noRd
 calibration_segmented_ggplot <- function(d, method, sensor) {
-  threshold <- attr(d, "threshold")
-  has_thr <- length(threshold) == 1L && is.finite(threshold)
+  breakpoint <- attr(d, "breakpoint")
+  has_bp <- length(breakpoint) == 1L && is.finite(breakpoint)
   subtitle <- paste0(
     plot_sensor_label(sensor),
-    if (has_thr) sprintf("; %s threshold %.1f cm/hr (dashed)",
-                         if (isTRUE(attr(d, "manual"))) "chosen" else "breakpoint", threshold),
+    if (has_bp) sprintf("; %s %.1f cm/hr (dashed)",
+                        if (isTRUE(attr(d, "manual"))) "your breakpoint" else "breakpoint",
+                        breakpoint),
     sprintf("\nR\u00b2 %.3f; 1:1 line dotted", attr(d, "r_squared"))
   )
   ord <- order(d$primary)
@@ -590,8 +591,8 @@ calibration_segmented_ggplot <- function(d, method, sensor) {
     ggplot2::theme_classic(base_size = 11) +
     ggplot2::theme(plot.title = ggplot2::element_text(hjust = 0.5),
                    plot.subtitle = ggplot2::element_text(hjust = 0.5))
-  if (has_thr) {
-    p <- p + ggplot2::geom_vline(xintercept = threshold, linetype = "dashed",
+  if (has_bp) {
+    p <- p + ggplot2::geom_vline(xintercept = breakpoint, linetype = "dashed",
                                  colour = "#009E73", linewidth = 0.8)
   }
   p
@@ -605,7 +606,7 @@ calibration_segmented_ggplot <- function(d, method, sensor) {
 #' @keywords internal
 #' @noRd
 calibration_residuals_ggplot <- function(d, method) {
-  threshold <- attr(d, "threshold")
+  breakpoint <- attr(d, "breakpoint")
   d <- d[is.finite(d$residual), , drop = FALSE]
   p <- ggplot2::ggplot(d, ggplot2::aes(x = primary, y = residual)) +
     ggplot2::geom_point(alpha = 0.25, colour = "grey40", size = 0.8) +
@@ -615,8 +616,8 @@ calibration_residuals_ggplot <- function(d, method) {
     ggplot2::theme_classic(base_size = 11) +
     ggplot2::theme(plot.title = ggplot2::element_text(hjust = 0.5),
                    plot.subtitle = ggplot2::element_text(hjust = 0.5))
-  if (length(threshold) == 1L && is.finite(threshold)) {
-    p <- p + ggplot2::geom_vline(xintercept = threshold, linetype = "dashed",
+  if (length(breakpoint) == 1L && is.finite(breakpoint)) {
+    p <- p + ggplot2::geom_vline(xintercept = breakpoint, linetype = "dashed",
                                  colour = "#009E73")
   }
   p

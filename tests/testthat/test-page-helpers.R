@@ -173,7 +173,7 @@ test_that("the tree's reinstallations become the table the wound page edits", {
   expect_identical(tbl$datetime, "2024-10-04 09:30")
 })
 
-test_that("calibration diagnostics fit either side of a chosen threshold", {
+test_that("calibration diagnostics fit either side of a chosen breakpoint", {
   set.seed(1)
   primary <- runif(200, 0, 20)
   secondary <- ifelse(primary <= 8, primary, 8 + 0.5 * (primary - 8)) + rnorm(200, sd = 0.05)
@@ -186,10 +186,10 @@ test_that("calibration diagnostics fit either side of a chosen threshold", {
   expect_s3_class(calibration_segmented_ggplot(d, "MHR", "outer"), "ggplot")
   expect_s3_class(calibration_residuals_ggplot(d, "MHR"), "ggplot")
 
-  # A threshold in the wrong place fits worse.
+  # A breakpoint in the wrong place fits worse.
   worse <- calibration_diagnostic_data(comp, 16, manual = TRUE)
   expect_lt(attr(worse, "r_squared"), attr(d, "r_squared"))
-  # No threshold: one straight line.
+  # No breakpoint: one straight line.
   one <- calibration_diagnostic_data(comp, NA_real_)
   expect_true(all(is.finite(one$fitted)))
 })
@@ -205,7 +205,7 @@ test_that("calibration windows start at the settings and pass only changes", {
   changed <- list(MHR = list(lower = 0.2, upper = NA_real_),
                   Tmax_Coh = list(lower = 0.7, upper = 0.9))
   expect_identical(window_args(changed, NULL),
-                   list(MHR = c("0.2", "threshold"), Tmax_Coh = c(0.7, 0.9)))
+                   list(MHR = c("0.2", "breakpoint"), Tmax_Coh = c(0.7, 0.9)))
   # An emptied box keeps the setting.
   expect_null(window_args(list(MHR = list(lower = NULL, upper = NA_real_)), NULL))
 
