@@ -36,6 +36,24 @@ tree_fields <- function() {
   )
 }
 
+#' Hover help for the tree settings that need explaining
+#'
+#' @return Named character vector: setting name = help.
+#' @keywords internal
+#' @noRd
+tree_field_help <- function() {
+  c(
+    bark_at_dbh_cm = "Full, unshaved bark where the DBH was measured.",
+    bark_at_probe_cm = "Bark left at the probe site after shaving; no more than the bark at DBH.",
+    sapwood_thickness_cm = "From the cambium (inner bark) to the sapwood-heartwood boundary; bark not included.",
+    temperature_c = "The temperature the sap flux conversion uses when the Water use page is set to a fixed wood temperature. Nothing else uses it.",
+    wound_addition_mm = "Wood killed beyond the drilled hole. The wound starts at the drill bit's width plus twice this.",
+    installed = "The date the probe went in, when the wound starts to grow. A time can follow the date.",
+    removed = "The date the final wound diameter was measured.",
+    final_wound_diameter_mm = "The wound's width when the probe came out or was last checked. The wound grows evenly to it from its starting width."
+  )
+}
+
 #' Whether a tree's wood sample is given as densities
 #'
 #' @param tree Tree settings, or `NULL`.
@@ -176,8 +194,10 @@ mod_tree_ui <- function(id) {
   fields <- tree_fields()
   inp <- function(field_id) {
     row <- fields[fields$id == field_id, ]
-    if (row$type == "num") return(shiny::numericInput(ns(field_id), row$label, value = NA))
-    shiny::textInput(ns(field_id), row$label,
+    help <- tree_field_help()
+    label <- if (field_id %in% names(help)) label_help(row$label, help[[field_id]]) else row$label
+    if (row$type == "num") return(shiny::numericInput(ns(field_id), label, value = NA))
+    shiny::textInput(ns(field_id), label,
                      placeholder = if (field_id %in% c("installed", "removed")) "YYYY-MM-DD")
   }
 

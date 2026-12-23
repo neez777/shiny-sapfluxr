@@ -29,6 +29,21 @@ probe_fields <- function() {
              type = c(rep("text", 4), rep("num", 8)), stringsAsFactors = FALSE)
 }
 
+#' Hover help for the probe settings that need explaining
+#'
+#' @return Named character vector: setting name = help.
+#' @keywords internal
+#' @noRd
+probe_field_help <- function() {
+  c(
+    spacer_thickness_mm = "The gap between the needle hub and the shaved bark. 0 when the probe is pushed right in. A gap makes each sensor shallower.",
+    needle_diameter_mm = "Used to choose the wound coefficients.",
+    inner_sensor_from_tip_mm = "The inner sensor is the deeper one, nearest the needle's tip.",
+    outer_sensor_from_tip_mm = "The outer sensor is the shallower one, nearest the bark.",
+    heat_pulse_duration_s = "How long the heater is on. It sets where the HRM window falls when it is counted from the end of the pulse, and Tmax (Kluitenberg) uses it."
+  )
+}
+
 #' Lay out one group of probe inputs in two columns
 #'
 #' @param ns Namespace function.
@@ -43,10 +58,12 @@ probe_form_group <- function(ns, heading, fields, ids, help = NULL) {
   sub <- fields[match(ids, fields$id), , drop = FALSE]
   inputs <- lapply(seq_len(nrow(sub)), function(i) {
     f <- sub[i, ]
+    texts <- probe_field_help()
+    label <- if (f$id %in% names(texts)) label_help(f$label, texts[[f$id]]) else f$label
     if (f$type == "num") {
-      shiny::numericInput(ns(f$id), f$label, value = NA)
+      shiny::numericInput(ns(f$id), label, value = NA)
     } else {
-      shiny::textInput(ns(f$id), f$label)
+      shiny::textInput(ns(f$id), label)
     }
   })
   half <- ceiling(length(inputs) / 2)

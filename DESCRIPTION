@@ -37,12 +37,16 @@ Imports:
     grDevices,
     utils,
     stats,
-    suncalc (>= 0.5.0)
+    suncalc (>= 0.5.0),
+    dplyr,
+    tibble
 Suggests:
     lutz (>= 0.3.1),
     callr,
+    htmltools,
     testthat (>= 3.0.0),
-    pkgload
+    pkgload,
+    withr
 Remotes:
     neez777/sapfluxr
 URL: https://github.com/neez777/shiny-sapfluxr

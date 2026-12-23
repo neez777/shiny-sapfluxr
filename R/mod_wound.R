@@ -69,7 +69,12 @@ mod_wound_ui <- function(id) {
         ),
         shiny::radioButtons(
           ns("math"),
-          "Equation",
+          label_help("Equation", paste(
+            "Linear multiplies the velocity by one factor. Polynomial is the cubic of",
+            "Burgess et al. (2001). They agree within a few per cent up to about",
+            "20 cm/hr; beyond that the cubic climbs quickly, so linear is the safer",
+            "choice for fast or reverse flow."
+          )),
           choices = c(
             "Linear (B Vh)" = "linear",
             "Polynomial (b Vh + c Vh\u00b2 + d Vh\u00b3)" = "polynomial"

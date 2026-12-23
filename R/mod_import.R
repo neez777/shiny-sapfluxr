@@ -491,7 +491,7 @@ mod_import_ui <- function(id, kind) {
         ns("scale"),
         label_help(
           "Micrometres per logged unit",
-          "The number each logged reading is multiplied by. It shows what the reader used: TOMST dendrometers log counts of 0.2717 um (8 890 um over the counter's span), which are converted to micrometres; other files are kept as logged (1). Change it to convert another dendrometer's readings to micrometres, then click Read again. Only a changed value is written into the script."
+          "The number each logged reading is multiplied by. It shows what the reader used: TOMST dendrometers log counts of 0.2717 \u00b5m (8 890 \u00b5m over the counter's span), which are converted to micrometres; other files are kept as logged (1). Change it to convert another dendrometer's readings to micrometres, then click Read again. Only a changed value is written into the script."
         ),
         value = 1, min = 0, step = 0.0001
       )

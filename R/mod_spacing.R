@@ -15,7 +15,12 @@ mod_spacing_ui <- function(id) {
         solidHeader = TRUE,
         shiny::radioButtons(
           ns("model"),
-          "Offset model",
+          label_help("Offset model", paste(
+            "How the offset changes over the record. Segments: one offset for each",
+            "stretch between zero-flow days, for a probe that stays put or moves",
+            "suddenly. Gradient: the offsets measured on the zero-flow days are",
+            "joined by straight lines, for a probe that slowly drifts."
+          )),
           choices = c(
             "Segments (constant offset between breaks)" = "segment",
             "Gradient (offset changes between anchors)" = "gradient"
@@ -27,7 +32,11 @@ mod_spacing_ui <- function(id) {
           ns = ns,
           shiny::radioButtons(
             ns("edge"),
-            "Outside anchor range",
+            label_help("Outside anchor range", paste(
+              "What happens before the first zero-flow day and after the last:",
+              "keep using the nearest day's offset, or leave the velocities",
+              "uncorrected."
+            )),
             choices = c(
               "Extend the nearest anchor" = "extend",
               "No correction" = "zero"
@@ -37,11 +46,17 @@ mod_spacing_ui <- function(id) {
         ),
         shiny::radioButtons(
           ns("math"),
-          "Correction method",
+          label_help("Correction method", paste(
+            "How the offset is taken off. Burgess rescales the velocity as well as",
+            "shifting it, as Burgess et al. (2001) derived for a needle that is out",
+            "of place. Linear subtracts the offset. Needle distances from Tmax",
+            "works out where the needles are from their times to peak at zero flow,",
+            "then recalculates HRM for those distances."
+          )),
           choices = c(
             "Burgess (a Vh + b)" = "burgess",
             "Linear (Vh - offset)" = "linear",
-            "Needle distances from Tmax (Forster 2020)" = "tmax_geometry"
+            "Needle distances from Tmax (Ren et al. 2017)" = "tmax_geometry"
           ),
           selected = "burgess"
         ),

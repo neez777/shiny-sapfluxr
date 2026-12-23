@@ -55,3 +55,36 @@ test_that("velocities without a pre-pulse temperature switch to the constant fac
     expect_false(switched_to_constant())
   })
 })
+
+test_that("a fixed wood temperature starts at the tree settings' own", {
+  tree <- sapfluxr::load_tree("generic", overrides = list(temperature_c = 14))
+  with_tree <- function(tree) {
+    x <- flux_velocity()
+    sapfluxr::sapflow(velocity = x$velocity, tree = tree)
+  }
+  project <- shiny::reactiveVal(with_tree(tree))
+  status <- shiny::reactive(sapfluxr::pipeline_status(project()))
+  shiny::testServer(mod_flux_server, args = list(project = project, status = status), {
+    session$flushReact()
+    expect_equal(tree_temperature(), 14)
+
+    # Left at the tree's value: sapfluxr reads it, so the script doesn't repeat it.
+    session$setInputs(temperature = "static", temperature_c = 14, run_density = 1)
+    expect_equal(project()$flux$conversion$temperature_c, 14)
+
+    session$setInputs(temperature_c = 25, run_density = 2)
+    expect_equal(project()$flux$conversion$temperature_c, 25)
+
+    # No temperature in the tree settings: the box's own value is given.
+    project(with_tree(sapfluxr::load_tree("generic", overrides = list(temperature_c = NULL))))
+    session$flushReact()
+    expect_null(tree_temperature())
+    session$setInputs(temperature_c = 20, run_density = 3)
+    expect_equal(project()$flux$conversion$temperature_c, 20)
+  })
+})
+
+test_that("tree and probe settings with hover help are settings the pages show", {
+  expect_true(all(names(tree_field_help()) %in% tree_fields()$id))
+  expect_true(all(names(probe_field_help()) %in% probe_fields()$id))
+})

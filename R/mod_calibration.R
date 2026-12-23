@@ -60,7 +60,7 @@ mod_calibration_ui <- function(id) {
             "The threshold is the velocity below which HRM is reliable. Keep the",
             "breakpoint found (Auto) or enter your own (Manual) after looking at the",
             "plots. Each method is fitted to HRM only inside its window, from a",
-            "P\u00e9clet number up to the threshold or to a second P\u00e9clet number,",
+            "Peclet number up to the threshold or to a second Peclet number,",
             "so that both methods respond to flow there."
           ),
           shiny::uiOutput(ns("threshold_controls")),
@@ -481,8 +481,8 @@ window_controls <- function(ns, method, window) {
   shiny::div(
     style = "margin-bottom: 10px;",
     shiny::tags$strong(label_help(
-      "Window (P\u00e9clet)",
-      paste("Readings used to fit this method to HRM. P\u00e9clet numbers come from",
+      "Window (Peclet)",
+      paste("Readings used to fit this method to HRM. Peclet numbers come from",
             "spacing-corrected HRM before wound correction, as for sDMA. MHR is flat",
             "at low flow and Tmax meets HRM only from about 0.7, so their windows",
             "start above zero.")
@@ -496,7 +496,7 @@ window_controls <- function(ns, method, window) {
       shiny::column(
         4,
         shiny::selectInput(mode_id, "To",
-                           choices = c("Threshold" = "threshold", "P\u00e9clet" = "peclet"),
+                           choices = c("Threshold" = "threshold", "Peclet" = "peclet"),
                            selected = if (is.na(window$upper)) "threshold" else "peclet",
                            width = "100%")
       ),
@@ -504,7 +504,7 @@ window_controls <- function(ns, method, window) {
         4,
         shiny::conditionalPanel(
           condition = sprintf("input['%s'] == 'peclet'", mode_id),
-          shiny::numericInput(ns(paste0("win_upper_", method)), "P\u00e9clet",
+          shiny::numericInput(ns(paste0("win_upper_", method)), "Peclet",
                               value = if (is.na(window$upper)) 1 else window$upper,
                               min = 0, step = 0.05, width = "100%")
         )

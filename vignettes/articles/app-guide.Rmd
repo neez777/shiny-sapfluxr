@@ -35,7 +35,7 @@ option you chose into the exported script. So:
 - you can test how much a choice matters for your data;
 - a reader of your methods can see exactly what was done.
 
-Each choice has a question-mark icon next to its label. Hold the pointer over
+Most choices have a question-mark icon next to the label. Hold the pointer over
 it, or tab to it, to read what the choice does.
 
 ```{r, out.width = "60%"}
@@ -301,7 +301,7 @@ shot("wound")
 
 HRM is accurate at low flow but loses resolution at high flow, where the other
 methods do better. **Calibration** fits each other method to HRM where both
-are reliable, so they agree. **sDMA** then uses HRM below a Péclet number
+are reliable, so they agree. **sDMA** then uses HRM below a Peclet number
 threshold (the point where heat is carried by the sap faster than it spreads
 by conduction) and the calibrated method above it. These pages only apply
 when more than one method was calculated from raw traces. Tick the methods to
@@ -318,8 +318,9 @@ shot("sdma")
 Two steps, in order:
 
 1. **Sap flux density.** Converts heat velocity to sap flux density using the
-   wood sample. The conversion depends slightly on wood temperature, which
-   can be held constant, fixed or taken from each pulse.
+   wood sample. The conversion depends on the wood's heat capacity, which
+   changes with its temperature. Use the temperature before each pulse, one
+   temperature you give, or the constant factor from the wood sample.
 2. **Whole-tree flow.** Multiplies flux density by the sapwood area each
    sensor represents. Each sensor measures the wood within about 0.5 cm of it,
    so sapwood deeper than that is unmeasured. **Linear decay** assumes velocity

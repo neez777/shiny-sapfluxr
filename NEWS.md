@@ -35,6 +35,10 @@ tagged `legacy-app-0.6.0`.
   which value was different. Settings entered by hand are written in the script
   in full. Every step also lists the settings it used, including those left at
   their defaults.
+* The fixed wood temperature on the Water use page starts at the one in the tree
+  settings. It always started at 20 °C, whatever the tree file said.
+* More settings have hover help: the tree and probe settings, the spacing model
+  and method, the wound equation and the quality checks.
 * Running a step again removes the results of later steps, and each page says
   whether its step has run, is ready, or can't run and why
   (`sapfluxr::pipeline_status()`).

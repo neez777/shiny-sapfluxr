@@ -32,7 +32,10 @@ mod_flux_ui <- function(id) {
           ns = ns,
           shiny::numericInput(
             ns("temperature_c"),
-            "Wood temperature (degrees C)",
+            label_help(
+              "Wood temperature (\u00b0C)",
+              "The box starts at the typical wood temperature in the tree settings, or 20 \u00b0C when they have none. Change it to override that for this run: only a changed value is written into the script."
+            ),
             value = 20
           )
         ),
@@ -89,17 +92,17 @@ mod_flux_ui <- function(id) {
         shiny::numericInput(ns("dbh_cm"), "DBH (cm)", value = NA, min = 0),
         shiny::numericInput(
           ns("bark_at_dbh_cm"),
-          label_help("Bark thickness at DBH (cm)", "Full, unshaved bark where the DBH was measured."),
+          label_help("Bark thickness at DBH (cm)", tree_field_help()[["bark_at_dbh_cm"]]),
           value = NA, min = 0
         ),
         shiny::numericInput(
           ns("bark_at_probe_cm"),
-          label_help("Bark thickness at probe (cm)", "Bark left at the probe site after shaving; no more than the bark at DBH."),
+          label_help("Bark thickness at probe (cm)", tree_field_help()[["bark_at_probe_cm"]]),
           value = NA, min = 0
         ),
         shiny::numericInput(
           ns("sapwood_thickness_cm"),
-          label_help("Sapwood thickness (cm)", "From the cambium (inner bark) to the sapwood-heartwood boundary; bark not included."),
+          label_help("Sapwood thickness (cm)", tree_field_help()[["sapwood_thickness_cm"]]),
           value = NA, min = 0
         ),
         shiny::numericInput(
@@ -244,6 +247,12 @@ mod_flux_server <- function(id, project, status) {
       shown_measured(m)
     })
 
+    # The fixed wood temperature starts at the tree settings' own.
+    tree_temperature <- shiny::reactive(project()$tree$settings$wood$temperature_c)
+    shiny::observeEvent(tree_temperature(), {
+      shiny::updateNumericInput(session, "temperature_c", value = tree_temperature() %||% 20)
+    }, ignoreNULL = FALSE)
+
     # Each pulse's pre-pulse temperature is the default. Velocities without
     # one (some imported files) switch to the constant factor, and back when
     # a record with pre-pulse temperatures is loaded, unless the choice was
@@ -273,7 +282,7 @@ mod_flux_server <- function(id, project, status) {
       args <- list(
         temperature = temp_mode,
         temperature_c = if (identical(temp_mode, "static")) {
-          num_or_null(input$temperature_c)
+          setting_arg(input$temperature_c, tree_temperature())
         } else {
           NULL
         }

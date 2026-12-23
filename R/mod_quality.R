@@ -41,12 +41,14 @@ mod_quality_ui <- function(id) {
         ),
         shiny::checkboxInput(
           ns("flag_negative"),
-          "Mark negative velocities as SUSPECT",
+          label_help("Mark negative velocities as SUSPECT",
+                     "Reverse flow can be real, so negative velocities are marked for checking, not removed."),
           value = TRUE
         ),
         shiny::checkboxInput(
           ns("cross_sensor"),
-          "Compare sensors at each time",
+          label_help("Compare sensors at each time",
+                     "Flags a reading far from the mean of every sensor's and method's readings at the same time. A reading can only be 3 standard deviations from the mean when there are at least 11 readings, so with one tree it finds little unless the threshold is lowered."),
           value = FALSE
         ),
         shiny::conditionalPanel(
@@ -60,7 +62,8 @@ mod_quality_ui <- function(id) {
         ),
         shiny::checkboxInput(
           ns("check_position"),
-          "Check sensor positions against the sapwood depth",
+          label_help("Check sensor positions against the sapwood depth",
+                     "Compares where the probe and tree settings place each sensor, in sapwood or heartwood, with whether its trace shows daily flow. The result is under Sensor position."),
           value = TRUE
         ),
         shiny::actionButton(
@@ -131,7 +134,7 @@ mod_quality_ui <- function(id) {
         status = "info",
         solidHeader = TRUE,
         help_text(
-          "Each sensor's depth from the cambium (from the probe and wood settings) is compared with whether its trace shows a daily cycle. A mismatch suggests checking the sapwood depth, bark thickness at the probe or the probe spacer, or a failed sensor."
+          "Each sensor's depth from the cambium (from the probe and tree settings) is compared with whether its trace shows a daily cycle. A mismatch suggests checking the sapwood depth, bark thickness at the probe or the probe spacer, or a failed sensor."
         ),
         DT::DTOutput(ns("position_table"))
       ),
