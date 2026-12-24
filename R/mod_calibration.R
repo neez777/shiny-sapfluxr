@@ -59,8 +59,7 @@ mod_calibration_ui <- function(id) {
           help_text(
             "HRM is reliable below the breakpoint. Look at the plots, then keep the",
             "one found (Auto) or enter your own (Manual). Each method is",
-            "fitted to HRM only inside its window, where both respond to flow. The",
-            "window is set in",
+            "fitted to HRM only inside its window. The window is set in",
             label_help("Peclet numbers.", peclet_help())
           ),
           shiny::uiOutput(ns("breakpoint_controls")),
@@ -483,9 +482,11 @@ window_controls <- function(ns, method, window) {
     shiny::tags$strong(label_help(
       "Calibration window (Peclet numbers)",
       paste("Only readings inside this window are used to fit the method to HRM.",
-            "MHR hardly changes below about 0.3, and Tmax meets HRM only from about",
-            "0.7, so their windows start there. Choose Breakpoint to end the window",
-            "at the breakpoint above, or Peclet to enter a Peclet number.")
+            "The MHR window starts at 0.3 because MHR rises more steeply against HRM",
+            "as flow increases, and the Tmax window at 0.7 because Tmax meets HRM only",
+            "from about there. Starting lower makes the calibrated method read too",
+            "high at fast flow. Choose Breakpoint to end the window at the breakpoint",
+            "above, or Peclet to enter a Peclet number.")
     )),
     shiny::fluidRow(
       shiny::column(
