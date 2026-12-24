@@ -77,6 +77,31 @@ test_that("the wound page loads a coefficient file and corrects with it", {
   })
 })
 
+test_that("the wound page warns about a file for another thermal diffusivity", {
+  seen <- character()
+  local_mocked_bindings(notify = function(text, type = "message", ...) {
+    seen <<- c(seen, paste0(type, ": ", text))
+  })
+  upload <- coefficient_upload()
+  tbl <- cbind(sapfluxr::read_wound_coefficients(upload$datapath), diffusivity_cm2_s = 0.0020)
+  utils::write.csv(tbl, upload$datapath, row.names = FALSE)
+  x <- analysis_at(12)
+  x$tree$velocity_parameters <- list(k = 0.0025, probe_spacing = 1.2)
+  project <- shiny::reactiveVal(x)
+  status <- shiny::reactive(sapfluxr::pipeline_status(project()))
+  shiny::testServer(mod_wound_server, args = list(project = project, status = status), {
+    session$setInputs(diameter_source = "fixed", wound_diameter = 0.25, math = "linear",
+                      coefficients = "")
+    # The commands on the page ask for the velocities' diffusivity.
+    expect_match(html(output$coverage), "diffusivity = 0.0025", fixed = TRUE)
+    session$setInputs(coefficient_file = upload)
+    session$setInputs(coefficients = "file", run = 1)
+    expect_match(seen, "^warning: .*wound_12mm.csv.* diffusivity of 0.002 cm.*with 0.0025",
+                 all = FALSE)
+    expect_equal(sapfluxr::velocity(project())$vh_wound_cm_hr, c(0.5, 2, 6, 10) * 2.1)
+  })
+})
+
 test_that("a file that isn't a coefficient file is refused", {
   dir <- withr::local_tempdir()
   good <- coefficient_upload()

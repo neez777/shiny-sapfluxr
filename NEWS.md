@@ -79,6 +79,9 @@ tagged `legacy-app-0.6.0`.
   with the new sapfluxrwound package. The Wound page loads the coefficient file,
   and the script's zip includes it. The coefficient list now has 5, 6, 7.5 and
   8 mm; the other modelled spacings are in sapfluxrwound.
+* The Wound page warns when a coefficient file was made for a different thermal
+  diffusivity from the one the velocities were calculated with, and the commands
+  it shows ask for the right one.
 * sapfluxr no longer has compiled code, so installing the app from GitHub
   doesn't need Rtools.
 * The exported script's zip holds the analysis settings too
